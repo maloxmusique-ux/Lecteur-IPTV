@@ -18,8 +18,10 @@ concurrency:
 env:
   FLUTTER_VERSION: "3.47.9"
   # Serveur de licences (variables GitHub "LICENSE_API" et "LICENSE_KEY").
-  # Vides = mode test (paiements simules).
-  LICENSE_DEFINES: --dart-define=LICENSE_API=${{ vars.LICENSE_API }} --dart-define=LICENSE_KEY=${{ vars.LICENSE_KEY }}
+  # Le serveur est inscrit par defaut dans lib/config/brand.dart ; les
+  # variables GitHub ne servent qu'a le remplacer (un define vide forcerait
+  # le mode test).
+  LICENSE_DEFINES: ${{ vars.LICENSE_API != '' && format('--dart-define=LICENSE_API={0} --dart-define=LICENSE_KEY={1}', vars.LICENSE_API, vars.LICENSE_KEY) || '' }}
 
 jobs:
   test:

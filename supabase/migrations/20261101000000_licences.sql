@@ -49,3 +49,9 @@ from public.devices d left join public.licenses l on l.mac = d.mac
 order by d.created_at desc;
 
 revoke all on public.dashboard from anon, authenticated;
+
+-- Nouveaux projets Supabase : les droits ne sont plus donnes d'office.
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+revoke all on all tables in schema public from anon, authenticated;

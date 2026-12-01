@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 rm -rf dist build && mkdir -p dist build/app
 cp -R index.html css js lib icon.png icon_small.png icon_lg.png config.xml appinfo.json build/app/
 if [ -n "$LICENSE_API" ]; then
-  sed -i.bak "s#licenseApi: ''#licenseApi: '$LICENSE_API'#; s#licenseKey: ''#licenseKey: '$LICENSE_KEY'#" build/app/js/config.js
+  sed -i.bak "s#licenseApi: '[^']*'#licenseApi: '$LICENSE_API'#; s#licenseKey: '[^']*'#licenseKey: '$LICENSE_KEY'#" build/app/js/config.js
   rm -f build/app/js/config.js.bak
 fi
 # LG : paquet .ipk

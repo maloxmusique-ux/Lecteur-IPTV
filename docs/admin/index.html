@@ -81,11 +81,11 @@ td code{font-size:13px}
   <!-- Connexion -->
   <section id="login" class="card">
     <h2>Connexion</h2>
-    <p class="hint">Entre l'adresse de ton projet Supabase et ton mot de passe administrateur (le secret <code>ADMIN_PASSWORD</code>).</p>
+    <p class="hint">L'adresse et la clé de ton serveur sont déjà remplies. Entre seulement ton mot de passe administrateur (le secret <code>ADMIN_PASSWORD</code> de Supabase).</p>
     <label>Adresse du projet Supabase</label>
     <input id="f-url" placeholder="https://abcdefgh.supabase.co">
     <label>Clé publique « anon » (facultative)</label>
-    <input id="f-key" placeholder="eyJhbGciOi...">
+    <input id="f-key" placeholder="sb_publishable_...">
     <label>Mot de passe administrateur</label>
     <input id="f-pass" type="password" autocomplete="current-password">
     <div class="row" style="margin-top:16px">
@@ -381,8 +381,8 @@ document.addEventListener("click", async (e) => {
 let searchTimer;
 $("d-search").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadDevices, 300); });
 
-$("f-url").value = store.get("cx_url") || "";
-$("f-key").value = store.get("cx_key") || "";
+$("f-url").value = store.get("cx_url") || "https://buiiywtufkkcmsxtwxwa.supabase.co";
+$("f-key").value = store.get("cx_key") || "sb_publishable_UranNxbB2tu9056H1dpACg_EQ33pwju";
 </script>
 </body>
 </html>

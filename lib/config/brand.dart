@@ -26,11 +26,14 @@ class Brand {
   /// Site web (aide, conditions, confidentialite).
   static const website = 'https://canalixtv.com';
 
-  /// URL de la fonction Supabase "license" (vide = mode test local).
-  static const licenseApi = String.fromEnvironment('LICENSE_API');
+  /// URL de la fonction Supabase "license". Pour un essai local sans
+  /// serveur : --dart-define=LICENSE_API= (vide = mode test).
+  static const licenseApi = String.fromEnvironment('LICENSE_API',
+      defaultValue: 'https://buiiywtufkkcmsxtwxwa.supabase.co/functions/v1/license');
 
-  /// Cle publique Supabase (anon), requise par les fonctions.
-  static const licenseKey = String.fromEnvironment('LICENSE_KEY');
+  /// Cle publique Supabase (publishable, faite pour etre dans l'app).
+  static const licenseKey = String.fromEnvironment('LICENSE_KEY',
+      defaultValue: 'sb_publishable_UranNxbB2tu9056H1dpACg_EQ33pwju');
 
   static bool get testMode => licenseApi.isEmpty;
 
