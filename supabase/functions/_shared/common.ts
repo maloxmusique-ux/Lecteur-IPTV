@@ -2,7 +2,9 @@
 import Stripe from "npm:stripe@17.7.0";
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 
-export const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") ?? "", {
+// Stripe refuse une cle vide au demarrage : valeur de remplacement tant
+// que STRIPE_SECRET_KEY n'est pas configuree (les paiements echouent alors).
+export const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") || "sk_test_not_configured", {
   httpClient: Stripe.createFetchHttpClient(),
 });
 export const cryptoProvider = Stripe.createSubtleCryptoProvider();
