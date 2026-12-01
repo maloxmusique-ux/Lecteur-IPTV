@@ -41,9 +41,11 @@ alter table public.licenses enable row level security;
 alter table public.payments enable row level security;
 
 -- Vue pratique pour le tableau de bord (Supabase > Table editor).
-create or replace view public.dashboard as
+create or replace view public.dashboard with (security_invoker = on) as
 select d.mac, d.platform, d.created_at as installed_at, d.trial_ends_at,
        l.plan, l.status, l.expires_at, l.auto_renew, l.source, l.note,
        (select coalesce(sum(p.amount_cents), 0) / 100.0 from public.payments p where p.mac = d.mac) as total_paid
 from public.devices d left join public.licenses l on l.mac = d.mac
 order by d.created_at desc;
+
+revoke all on public.dashboard from anon, authenticated;
