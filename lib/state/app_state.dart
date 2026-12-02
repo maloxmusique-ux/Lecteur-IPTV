@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/i18n.dart';
 import '../models/models.dart';
+import '../player/diagnostics.dart' show redact;
 import '../models/profile.dart';
 import '../services/repository.dart';
 import '../services/vault.dart';
@@ -94,7 +95,7 @@ class AppState extends ChangeNotifier {
         // Ancienne version en clair : on chiffre tout de suite.
         if (!Vault.isEncrypted(raw)) unawaited(_saveSources());
       } catch (e) {
-        debugPrint('Sources illisibles : $e');
+        debugPrint('Sources illisibles : ${redact('$e')}');
       }
     }
     final activeId = _prefs.getString('active');

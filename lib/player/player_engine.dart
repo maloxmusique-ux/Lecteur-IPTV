@@ -8,6 +8,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart';
+import 'diagnostics.dart';
 import '../services/proxy.dart';
 import '../services/net.dart';
 import '../state/settings.dart';
@@ -301,11 +302,13 @@ class PlayerEngine extends ChangeNotifier {
     await _open(c, startAt: startAt);
   }
 
+  Map<String, String> _headers(Channel c) => {
+        'User-Agent': _userAgent.isEmpty ? defaultUserAgent : _userAgent,
+        ...c.headers,
+      };
+
   Future<void> _open(Channel c, {Duration? startAt}) async {
-    final headers = <String, String>{
-      'User-Agent': _userAgent.isEmpty ? defaultUserAgent : _userAgent,
-      ...c.headers,
-    };
+    final headers = _headers(c);
     _bufferingSince = DateTime.now();
     await player.open(
       Media(c.url,
@@ -465,6 +468,58 @@ class PlayerEngine extends ChangeNotifier {
       }
     }
     return null;
+  }
+
+  // ------------------------------------------------------- Diagnostic
+
+  static const _statKeys = [
+    'hwdec-current', 'video-codec', 'video-format', 'audio-codec-name',
+    'width', 'height', 'container-fps', 'estimated-vf-fps', 'video-bitrate',
+    'audio-bitrate', 'frame-drop-count', 'decoder-frame-drop-count', 'avsync',
+    'demuxer-cache-duration', 'cache-speed', 'deinterlace',
+    'video-frame-info/interlaced', 'file-format', 'demuxer-via-network',
+  ];
+
+  /// Statistiques brutes du lecteur (aucune adresse ni identifiant).
+  Future<Map<String, String>> mpvStats() async {
+    final out = <String, String>{};
+    for (final k in _statKeys) {
+      final v = await _get(k);
+      if (v != null && v.isNotEmpty) out[k] = v;
+    }
+    return out;
+  }
+
+  /// Diagnostic complet du flux en cours : test direct du serveur, puis
+  /// mesures du lecteur sur [sample] (images perdues, cache, debit).
+  Future<DiagReport> diagnose({Duration sample = const Duration(seconds: 8)}) async {
+    final c = _current;
+    if (c == null) return DiagReport(DateTime.now(), '-', const [], const {});
+    final findings = <DiagFinding>[];
+    final err = lastError;
+    if (err != null) {
+      findings.add(DiagFinding(DiagLevel.warn, 'diag.lastError',
+          ['${classifyError(err).name} (${redact(err)})']));
+    }
+    // Beaucoup de fournisseurs n'acceptent qu'une connexion a la fois : on
+    // ne teste le serveur directement que si la lecture est arretee ou en
+    // erreur (sinon le test couperait la chaine en cours).
+    final healthy = err == null && player.state.playing && !player.state.buffering;
+    if (!healthy) {
+      // Le lecteur est arrete pendant le test (une seule connexion), puis relance.
+      _retry?.cancel();
+      final stats = await mpvStats();
+      await player.stop();
+      findings.addAll(await probeStream(c.url, _headers(c)));
+      if (_current?.id == c.id) unawaited(_open(c, startAt: c.type == ContentType.live ? null : _lastPos));
+      return DiagReport(DateTime.now(), redact(c.url), findings, stats);
+    }
+    findings.add(const DiagFinding(DiagLevel.info, 'diag.probeSkipped'));
+    final before = await mpvStats();
+    await Future<void>.delayed(sample);
+    final after = await mpvStats();
+    findings.addAll(analyseStats(after, earlier: before, gap: sample));
+    return DiagReport(DateTime.now(), redact(c.url), findings, after);
   }
 
   // --------------------------------------------------- Mise en veille

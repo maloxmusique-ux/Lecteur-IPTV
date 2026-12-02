@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 
 import '../l10n/i18n.dart';
 import '../models/models.dart';
+import '../player/diagnostics.dart';
 import '../player/player_engine.dart';
 import '../services/recorder.dart';
 import '../state/app_state.dart';
@@ -21,6 +22,7 @@ import 'catchup_screen.dart';
 import 'programme_sheet.dart';
 import 'widgets/channel_logo.dart';
 import 'widgets/connection_banner.dart';
+import 'widgets/diagnostic_sheet.dart';
 
 const _pip = MethodChannel('streamflow/pip');
 
@@ -488,9 +490,17 @@ class _BufferingIndicator extends StatelessWidget {
                     height: 20,
                     child: CircularProgressIndicator(strokeWidth: 2)),
                 const SizedBox(width: 12),
-                Text(
-                  tr('player.reconnecting', [engine.retries]),
-                  style: const TextStyle(color: Colors.white),
+                Flexible(
+                  child: Text(
+                    tr(reconnectMessageKey(engine.lastError, engine.retries),
+                        [engine.retries]),
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: () => showDiagnosticSheet(context),
+                  child: Text(tr('diag.run')),
                 ),
               ],
             ),
@@ -595,6 +605,15 @@ class _InfoPanelState extends State<_InfoPanel> {
                 ],
               ),
             ),
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.troubleshoot_rounded, size: 18),
+              label: Text(tr('diag.run')),
+              onPressed: () => showDiagnosticSheet(context),
+            ),
+          ),
         ],
       ),
     );

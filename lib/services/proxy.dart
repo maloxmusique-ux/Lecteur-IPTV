@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../player/diagnostics.dart' show redact;
 import 'vault.dart';
 
 /// Type de serveur fourni par le VPN de l'utilisateur.
@@ -144,7 +145,7 @@ class ProxyBridge {
       up.listen(client.add,
           onDone: () => client.destroy(), onError: (_) => client.destroy());
     } catch (e) {
-      debugPrint('VPN relais : $e');
+      debugPrint('VPN relais : ${redact('$e')}');
       try {
         client.add(latin1.encode(
             'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'));
