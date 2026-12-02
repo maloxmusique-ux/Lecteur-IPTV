@@ -45,6 +45,18 @@ Nous avons conçu l'app pour connaître le moins de choses possible sur toi.</p>
 <td>Ton forfait, ses dates, l'historique de tes paiements, le code cadeau utilisé</td>
 <td>Savoir si l'app doit être débloquée</td>
 </tr>
+<tr>
+<td>Pour un achat App Store ou Google Play : la preuve d'achat (transaction signée par Apple ou jeton Google Play), le produit, ses dates et son état (actif, annulé, remboursé)</td>
+<td>Vérifier l'achat auprès d'Apple ou de Google, et qu'il ne débloque qu'un appareil à la fois</td>
+</tr>
+<tr>
+<td>Une empreinte non réversible de ton adresse IP, gardée 48 heures</td>
+<td>Limiter les essais gratuits créés en masse depuis une même connexion</td>
+</tr>
+<tr>
+<td>Une empreinte non réversible de l'identifiant d'appareil et la date de fin de son essai</td>
+<td>Empêcher qu'un même appareil recommence l'essai gratuit</td>
+</tr>
 </tbody>
 </table>
 <p>Nous ne demandons ni ton nom, ni ton courriel, ni ton numéro de téléphone pour utiliser l'app.</p>
@@ -52,11 +64,12 @@ Nous avons conçu l'app pour connaître le moins de choses possible sur toi.</p>
 <ul>
 <li><strong>App Store et Google Play</strong> : le paiement est fait par Apple ou Google avec ton compte.
   Nous ne recevons ni ton nom, ni ton courriel, ni tes informations de paiement.
-  L'app vérifie seulement auprès de la boutique si un abonnement Canalix est actif.</li>
+  L'app envoie à notre serveur la preuve d'achat que la boutique lui donne, et le serveur la
+  vérifie auprès d'Apple ou de Google (y compris les renouvellements et les remboursements).</li>
 <li><strong>Téléchargement direct</strong> : les paiements sont traités par <strong>Stripe</strong>. Nous ne voyons
   jamais ton numéro de carte. Stripe nous transmet seulement le montant, la date, le forfait
   et un lien vers ton reçu. Stripe peut te demander ton courriel pour t'envoyer le reçu :
-  voir <a href="https://stripe.com/fr-ca/privacy.">https://stripe.com/fr-ca/privacy.</a></li>
+  voir <a href="https://stripe.com/fr-ca/privacy">https://stripe.com/fr-ca/privacy</a>.</li>
 </ul>
 <h2>Connexion protégée (VPN)</h2>
 <p>Si tu choisis d'utiliser ton propre VPN dans Canalix, ses informations de connexion
@@ -81,8 +94,14 @@ l'historique des paiements et les codes utilisés, puis tout ce que Canalix gard
 l'appareil (listes, mots de passe, favoris, réglages et, si tu le choisis, les enregistrements).
 Un abonnement par carte (Stripe) est arrêté au même moment. Un abonnement App Store ou
 Google Play se résilie dans ton compte Apple ou Google.</p>
-<p>Seuls le montant, le forfait et la date des paiements sont gardés jusqu'à 6 ans, sans aucun
-lien avec l'appareil ni avec toi (obligations comptables). Si tu n'as plus accès à l'app,
+<p>Ce qui reste après la suppression, sans aucun lien avec l'appareil :</p>
+<ul>
+<li>le montant, le forfait et la date des paiements, jusqu'à 6 ans (obligations comptables) ;</li>
+<li>l'empreinte non réversible de l'identifiant et la date de fin de l'essai (pour qu'il ne recommence pas) ;</li>
+<li>l'état d'un achat App Store ou Google Play (produit, dates, remboursé ou non), pour que tu puisses le restaurer sur un nouvel appareil ;</li>
+<li>le journal des actions faites dans le portail d'administration (gardé 2 ans au plus) et les tentatives de connexion au portail (30 jours).</li>
+</ul>
+<p>Si tu n'as plus accès à l'app,
 écris à <a href="mailto:support@canalixtv.com">support@canalixtv.com</a> avec l'identifiant d'appareil affiché dans
 Réglages &gt; Abonnement : nous supprimons tes données sous 30 jours.</p>
 <h2>Où sont les données</h2>

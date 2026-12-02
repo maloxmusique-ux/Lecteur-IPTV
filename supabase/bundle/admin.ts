@@ -385,6 +385,8 @@ Deno.serve(async (req) => {
       must(await db.from("admin_attempts").insert({ ip_hash: ip, ok }));
       // Menage : on ne garde que 30 jours de tentatives.
       await db.from("admin_attempts").delete().lt("created_at", new Date(Date.now() - 30 * 86400000).toISOString());
+      // Journal des actions : 2 ans au plus (politique de confidentialite).
+      await db.from("admin_audit").delete().lt("created_at", new Date(Date.now() - 730 * 86400000).toISOString());
       if (!ok) {
         await new Promise((r) => setTimeout(r, 800));
         return json({ error: totp ? "Mot de passe ou code incorrect." : "Mot de passe incorrect.", otp: !!totp }, 401);

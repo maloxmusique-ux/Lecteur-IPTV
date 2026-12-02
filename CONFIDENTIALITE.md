@@ -29,6 +29,9 @@ Pour gérer l'essai gratuit et l'abonnement, l'app envoie à notre serveur :
 | Une empreinte d'un code secret de l'appareil | Empêcher quelqu'un d'autre d'utiliser ton abonnement |
 | Le système (Windows, Android, iPhone…) | Statistiques et aide technique |
 | Ton forfait, ses dates, l'historique de tes paiements, le code cadeau utilisé | Savoir si l'app doit être débloquée |
+| Pour un achat App Store ou Google Play : la preuve d'achat (transaction signée par Apple ou jeton Google Play), le produit, ses dates et son état (actif, annulé, remboursé) | Vérifier l'achat auprès d'Apple ou de Google, et qu'il ne débloque qu'un appareil à la fois |
+| Une empreinte non réversible de ton adresse IP, gardée 48 heures | Limiter les essais gratuits créés en masse depuis une même connexion |
+| Une empreinte non réversible de l'identifiant d'appareil et la date de fin de son essai | Empêcher qu'un même appareil recommence l'essai gratuit |
 
 Nous ne demandons ni ton nom, ni ton courriel, ni ton numéro de téléphone pour utiliser l'app.
 
@@ -36,7 +39,8 @@ Nous ne demandons ni ton nom, ni ton courriel, ni ton numéro de téléphone pou
 
 - **App Store et Google Play** : le paiement est fait par Apple ou Google avec ton compte.
   Nous ne recevons ni ton nom, ni ton courriel, ni tes informations de paiement.
-  L'app vérifie seulement auprès de la boutique si un abonnement Canalix est actif.
+  L'app envoie à notre serveur la preuve d'achat que la boutique lui donne, et le serveur la
+  vérifie auprès d'Apple ou de Google (y compris les renouvellements et les remboursements).
 - **Téléchargement direct** : les paiements sont traités par **Stripe**. Nous ne voyons
   jamais ton numéro de carte. Stripe nous transmet seulement le montant, la date, le forfait
   et un lien vers ton reçu. Stripe peut te demander ton courriel pour t'envoyer le reçu :
@@ -71,8 +75,17 @@ l'appareil (listes, mots de passe, favoris, réglages et, si tu le choisis, les 
 Un abonnement par carte (Stripe) est arrêté au même moment. Un abonnement App Store ou
 Google Play se résilie dans ton compte Apple ou Google.
 
-Seuls le montant, le forfait et la date des paiements sont gardés jusqu'à 6 ans, sans aucun
-lien avec l'appareil ni avec toi (obligations comptables). Si tu n'as plus accès à l'app,
+Ce qui reste après la suppression, sans aucun lien avec l'appareil :
+
+- le montant, le forfait et la date des paiements, jusqu'à 6 ans (obligations comptables) ;
+- l'empreinte non réversible de l'identifiant et la date de fin de l'essai (pour qu'il ne
+  recommence pas) ;
+- l'état d'un achat App Store ou Google Play (produit, dates, remboursé ou non), pour que tu
+  puisses le restaurer sur un nouvel appareil ;
+- le journal des actions faites dans le portail d'administration (gardé 2 ans au plus) et les
+  tentatives de connexion au portail (30 jours).
+
+Si tu n'as plus accès à l'app,
 écris à support@canalixtv.com avec l'identifiant d'appareil affiché dans Réglages > Abonnement :
 nous supprimons tes données sous 30 jours.
 
