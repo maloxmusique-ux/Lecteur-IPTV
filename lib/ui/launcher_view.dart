@@ -6,6 +6,7 @@ import '../models/models.dart';
 import '../services/recorder.dart';
 import '../state/app_state.dart';
 import 'navigation.dart';
+import 'search_screen.dart';
 import 'sources_screen.dart' show showSourceEditor;
 import 'widgets/channel_logo.dart';
 
@@ -160,6 +161,13 @@ class LauncherView extends StatelessWidget {
                     ),
                   ),
                   const Spacer(),
+                  IconButton.filledTonal(
+                    tooltip: tr('search.title'),
+                    icon: const Icon(Icons.search_rounded),
+                    onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const SearchScreen())),
+                  ),
+                  const SizedBox(width: 8),
                   if (app.loading)
                     const SizedBox(
                       width: 20,

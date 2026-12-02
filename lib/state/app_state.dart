@@ -59,6 +59,10 @@ class AppState extends ChangeNotifier {
   // Categories : cle "type|groupe".
   Set<String> hiddenGroups = {};
   Set<String> lockedGroups = {};
+
+  /// Categories et pays epingles en haut de la liste (favoris).
+  /// Cles : groupKey(type, categorie) ou countryKey(type, pays).
+  Set<String> pinnedGroups = {};
   Map<int, List<String>> groupOrder = {};
 
   /// Controle parental deverrouille pour la session.
@@ -413,12 +417,14 @@ class AppState extends ChangeNotifier {
     final rawG = _prefs.getString('groups_${s.id}');
     hiddenGroups = {};
     lockedGroups = {};
+    pinnedGroups = {};
     groupOrder = {};
     if (rawG != null) {
       try {
         final g = jsonDecode(rawG) as Map<String, dynamic>;
         hiddenGroups = Set<String>.from(g['hidden'] as List? ?? const []);
         lockedGroups = Set<String>.from(g['locked'] as List? ?? const []);
+        pinnedGroups = Set<String>.from(g['pinned'] as List? ?? const []);
         groupOrder = {
           for (final e in (g['order'] as Map? ?? const {}).entries)
             int.parse('${e.key}'): List<String>.from(e.value as List),
@@ -535,6 +541,44 @@ class AppState extends ChangeNotifier {
   bool isHiddenGroup(ContentType t, String g) =>
       hiddenGroups.contains(groupKey(t, g));
 
+  static String countryKey(ContentType t, String country) => '${t.index}|pays:$country';
+
+  /// Pays d'une categorie, d'apres son prefixe : « FR | Sport », « CA: TVA »,
+  /// « [UK] News », « |AR| Deportes », « US - News ». Null si aucun.
+  static String? countryOf(String g) {
+    final m = _countryRe.firstMatch(g.trim());
+    if (m == null) return null;
+    final code = (m[1] ?? m[2])!.toUpperCase();
+    return _notCountries.contains(code) ? null : code;
+  }
+
+  static final _countryRe = RegExp(
+      r'^(?:[\[|(]\s*([A-Za-z]{2,3})\s*[\]|)]|([A-Z]{2,3})\s*(?:\||:|-|»|•|▎|/)\s*)');
+  static const _notCountries = {'VOD', 'TV', 'HD', 'FHD', 'UHD', 'SD', 'PPV', 'VIP', 'NEW', 'ALL', 'THE', 'XXX', '4K', 'HEVC', 'EPG', 'MY', 'TOP'};
+
+  bool isPinned(ContentType t, String g) {
+    if (pinnedGroups.contains(groupKey(t, g))) return true;
+    final c = countryOf(g);
+    return c != null && pinnedGroups.contains(countryKey(t, c));
+  }
+
+  /// Pays presents dans une liste, du plus fourni au moins fourni.
+  List<(String, int)> countriesFor(ContentType t) {
+    final n = <String, int>{};
+    for (final g in catalog.groups[t] ?? const <String>[]) {
+      final c = countryOf(g);
+      if (c != null) n[c] = (n[c] ?? 0) + 1;
+    }
+    return n.entries.map((e) => (e.key, e.value)).toList()
+      ..sort((a, b) => b.$2.compareTo(a.$2));
+  }
+
+  Future<void> togglePin(String key) {
+    final p = {...pinnedGroups};
+    if (!p.remove(key)) p.add(key);
+    return saveGroupPrefs(pinned: p);
+  }
+
   /// Categories dans l'ordre choisi, sans les categories masquees
   /// (ni verrouillees pour un profil enfant).
   List<String> groupsFor(ContentType t, {bool includeHidden = false}) {
@@ -547,6 +591,13 @@ class AppState extends ChangeNotifier {
       final rank = {for (var i = 0; i < order.length; i++) order[i]: i};
       sorted = [...base]..sort((a, b) =>
           (rank[a] ?? 1 << 30).compareTo(rank[b] ?? 1 << 30));
+    }
+    // Favoris (categories ou pays epingles) en premier, ordre garde.
+    if (pinnedGroups.isNotEmpty) {
+      final pinned = [for (final g in sorted) if (isPinned(t, g)) g];
+      if (pinned.isNotEmpty) {
+        sorted = [...pinned, for (final g in sorted) if (!isPinned(t, g)) g];
+      }
     }
     return [
       for (final g in sorted)
@@ -565,17 +616,20 @@ class AppState extends ChangeNotifier {
     Set<String>? hidden,
     Set<String>? locked,
     Map<int, List<String>>? order,
+    Set<String>? pinned,
   }) async {
     final s = active;
     if (s == null) return;
     if (hidden != null) hiddenGroups = hidden;
     if (locked != null) lockedGroups = locked;
     if (order != null) groupOrder = order;
+    if (pinned != null) pinnedGroups = pinned;
     await _prefs.setString(
         'groups_${s.id}',
         jsonEncode({
           'hidden': hiddenGroups.toList(),
           'locked': lockedGroups.toList(),
+          'pinned': pinnedGroups.toList(),
           'order': {
             for (final e in groupOrder.entries) '${e.key}': e.value,
           },

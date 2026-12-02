@@ -185,6 +185,23 @@ const Map<String, List<String>> kStrings = {
   'series.watched': ['Vu', 'Watched', 'Visto', 'Assistido'],
 
   // ---------------------------------------------------------------- Lecteur
+  'cat.pinHint': ['Touche l\'étoile pour mettre une catégorie en haut.', 'Tap the star to keep a category at the top.', 'Toca la estrella para fijar una categoría arriba.', 'Toque na estrela para fixar uma categoria no topo.'],
+  'cat.organize': ['Organiser', 'Organize', 'Organizar', 'Organizar'],
+  'cat.countries': ['Pays favoris', 'Favorite countries', 'Países favoritos', 'Países favoritos'],
+  'cat.pin': ['Mettre en haut', 'Pin to top', 'Fijar arriba', 'Fixar no topo'],
+  'cat.unpin': ['Ne plus mettre en haut', 'Unpin', 'Desfijar', 'Desafixar'],
+  'cat.pinCountry': ['Mettre les catégories {0} en haut', 'Pin {0} categories to the top', 'Fijar las categorías {0} arriba', 'Fixar as categorias {0} no topo'],
+  'cat.unpinCountry': ['Retirer {0} des favoris', 'Remove {0} from favorites', 'Quitar {0} de favoritos', 'Remover {0} dos favoritos'],
+  'preview.next': ['Ensuite à {0} : {1}', 'Next at {0}: {1}', 'Después a las {0}: {1}', 'Depois às {0}: {1}'],
+  'search.title': ['Rechercher partout', 'Search everything', 'Buscar en todo', 'Pesquisar tudo'],
+  'search.hint': ['Chaîne, film, série ou émission', 'Channel, movie, series or show', 'Canal, película, serie o programa', 'Canal, filme, série ou programa'],
+  'search.channels': ['Chaînes', 'Channels', 'Canales', 'Canais'],
+  'search.movies': ['Films', 'Movies', 'Películas', 'Filmes'],
+  'search.series': ['Séries', 'Series', 'Series', 'Séries'],
+  'search.shows': ['Émissions (maintenant et prochaines 24 h)', 'Shows (now and next 24 h)', 'Programas (ahora y próximas 24 h)', 'Programas (agora e próximas 24 h)'],
+  'search.empty': ['Tape au moins 2 lettres.', 'Type at least 2 letters.', 'Escribe al menos 2 letras.', 'Digite pelo menos 2 letras.'],
+  'search.onNow': ['En ce moment sur {0}', 'Now on {0}', 'Ahora en {0}', 'Agora em {0}'],
+  'search.later': ['{0} sur {1}', '{0} on {1}', '{0} en {1}', '{0} em {1}'],
   // ---------------------------------------------------------- Diagnostic
   'diag.title': ['Diagnostic du flux', 'Stream diagnostics', 'Diagnóstico del flujo', 'Diagnóstico do fluxo'],
   'diag.run': ['Diagnostic', 'Diagnostics', 'Diagnóstico', 'Diagnóstico'],

@@ -554,12 +554,72 @@ class _CategoryPage extends StatelessWidget {
     final app = context.watch<AppState>();
     final theme = Theme.of(context);
     final fav = app.favoriteChannels(type).length;
+    final countries = app.countriesFor(type).where((c) => c.$2 >= 2).take(30).toList();
+    // Pays favoris d'abord.
+    countries.sort((a, b) {
+      final pa = app.pinnedGroups.contains(AppState.countryKey(type, a.$1));
+      final pb = app.pinnedGroups.contains(AppState.countryKey(type, b.$1));
+      return pa == pb ? 0 : (pa ? -1 : 1);
+    });
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
-      itemCount: groups.length + 1,
+      itemCount: groups.length + 2,
       itemBuilder: (context, i) {
-        final g = i == 0 ? null : groups[i - 1];
+        if (i == 0) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(tr('cat.pinHint'),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant)),
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.tune_rounded, size: 18),
+                      label: Text(tr('cat.organize')),
+                      onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const CategoriesScreen())),
+                    ),
+                  ],
+                ),
+                if (countries.length >= 2) ...[
+                  Text(tr('cat.countries'), style: theme.textTheme.labelLarge),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    height: 40,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: countries.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 6),
+                      itemBuilder: (_, k) {
+                        final (code, _) = countries[k];
+                        final key = AppState.countryKey(type, code);
+                        final on = app.pinnedGroups.contains(key);
+                        return FilterChip(
+                          avatar: Icon(on ? Icons.star_rounded : Icons.star_border_rounded,
+                              size: 18, color: on ? Colors.amber : null),
+                          label: Text(code),
+                          selected: on,
+                          showCheckmark: false,
+                          tooltip: tr(on ? 'cat.unpinCountry' : 'cat.pinCountry', [code]),
+                          onSelected: (_) => app.togglePin(key),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                ],
+              ],
+            ),
+          );
+        }
+        final g = i == 1 ? null : groups[i - 2];
         final locked = g != null && app.isLockedGroup(type, g) && !app.unlocked;
+        final pinned = g != null && app.isPinned(type, g);
         final n = g == null
             ? app.catalog.of(type).length
             : app.catalog.countIn(type, g);
@@ -590,7 +650,15 @@ class _CategoryPage extends StatelessWidget {
                 Text('$n',
                     style: theme.textTheme.labelLarge?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant)),
-                const Icon(Icons.chevron_right_rounded),
+                if (g != null)
+                  IconButton(
+                    tooltip: tr(pinned ? 'cat.unpin' : 'cat.pin'),
+                    icon: Icon(pinned ? Icons.star_rounded : Icons.star_border_rounded,
+                        color: pinned ? Colors.amber : null),
+                    onPressed: () => app.togglePin(AppState.groupKey(type, g)),
+                  )
+                else
+                  const Icon(Icons.chevron_right_rounded),
               ],
             ),
             onTap: () => onSelect(g),
@@ -682,7 +750,8 @@ class _MobilePreview extends StatelessWidget {
     final c = engine.current;
     if (c == null || c.type != ContentType.live) return const SizedBox.shrink();
     final theme = Theme.of(context);
-    final now = app.epg.isEmpty ? null : app.epg.nowNext(c).$1;
+    final (now, next) = app.epg.isEmpty ? (null, null) : app.epg.nowNext(c);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
     return Material(
       color: Colors.black,
       child: Column(
@@ -738,6 +807,18 @@ class _MobilePreview extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodySmall
                               ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                      if (now != null) ...[
+                        const SizedBox(height: 3),
+                        LinearProgressIndicator(value: now.progress(nowMs), minHeight: 2),
+                      ],
+                      if (next != null) ...[
+                        const SizedBox(height: 3),
+                        Text(tr('preview.next', [hm(next.start), next.title]),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall
+                                ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                      ],
                     ],
                   ),
                 ),
