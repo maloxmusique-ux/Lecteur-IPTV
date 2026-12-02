@@ -2,7 +2,85 @@
 var License = (function () {
   var cfg = window.CANALIX_CONFIG || {};
   var testMode = !cfg.licenseApi;
+  var DAY = 864e5, OFFLINE_DAYS = 7;
+  // Licence signee par le serveur (Ed25519, verifiee avec tweetnacl) : seule
+  // la partie signee fait foi. Sans cle publique configuree, pas de verification.
+  var signed = !testMode && !!cfg.licensePubKey && !!window.nacl;
   var info = Store.get('license', null);
+  // Horloge protegee : on ne revient jamais avant la plus grande heure vue.
+  var clockFloor = Store.get('license_clock', 0);
+  function now() {
+    var n = Date.now();
+    if (n > clockFloor) { clockFloor = n; Store.set('license_clock', n); }
+    return clockFloor;
+  }
+  function rolledBack() { return Date.now() < clockFloor - 3600e3; }
+
+  function b64urlBytes(s) {
+    s = s.replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    var bin = atob(s), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  /** Contenu de la licence signee si elle est valide pour cette tele. */
+  function verifyToken(token) {
+    try {
+      var parts = String(token || '').split('.');
+      if (parts.length !== 2) return null;
+      var ok = nacl.sign.detached.verify(
+        new TextEncoder().encode(parts[0]), b64urlBytes(parts[1]), b64urlBytes(cfg.licensePubKey));
+      if (!ok) return null;
+      var p = JSON.parse(new TextDecoder().decode(b64urlBytes(parts[0])));
+      return p.d === identity().mac ? p : null;
+    } catch (e) { return null; }
+  }
+  /** Reponse du serveur -> etat, a partir de la partie signee. */
+  function fromServer(j) {
+    if (j.serverTime && Date.parse(j.serverTime) > clockFloor) { clockFloor = Date.parse(j.serverTime); Store.set('license_clock', clockFloor); }
+    if (!signed) return j;
+    var p = verifyToken(j.token);
+    if (!p) throw new Error('bad_signature');
+    if (p.iat > clockFloor) { clockFloor = p.iat; Store.set('license_clock', clockFloor); }
+    Store.set('license_token', j.token);
+    Store.set('license_verified', now());
+    return {
+      status: p.s, trialEndsAt: p.t, plan: p.p, expiresAt: p.e,
+      autoRenew: p.p === j.plan ? !!j.autoRenew : false, source: p.p === j.plan ? j.source : '',
+    };
+  }
+  // Premier lancement : debut de l'essai local (si le serveur ne repond jamais).
+  if (!Store.get('first_run', 0)) Store.set('first_run', now());
+
+  // Au demarrage : l'etat garde ne vaut que s'il correspond a la licence signee.
+  if (signed) {
+    var saved = verifyToken(Store.get('license_token', null));
+    info = saved ? {
+      status: saved.s, trialEndsAt: saved.t, plan: saved.p, expiresAt: saved.e,
+      autoRenew: !!(info && info.plan === saved.p && info.autoRenew), source: info && info.plan === saved.p ? info.source : '',
+    } : null;
+  }
+
+  /** Etat local quand le serveur ne repond pas (jamais « tout permis »). */
+  function offline() {
+    var t = now();
+    if (!info) {
+      // Jamais verifie : essai local compte depuis le premier lancement.
+      var first = Store.get('first_run', 0) || t;
+      info = { status: 'trial', trialEndsAt: new Date(first + (cfg.trialDays || 7) * DAY).toISOString() };
+    }
+    var i = Object.assign({}, info);
+    if (signed) {
+      var v = Store.get('license_verified', 0);
+      if (Store.get('license_token', null) && (t - v > OFFLINE_DAYS * DAY || rolledBack())) {
+        i.status = 'expired'; i.needsOnline = true; return i;
+      }
+    }
+    if (i.status === 'trial' && new Date(i.trialEndsAt).getTime() < t) i.status = 'expired';
+    var grace = i.autoRenew ? 3 * DAY : 0;
+    if (i.status === 'active' && i.expiresAt && new Date(i.expiresAt).getTime() + grace < t) i.status = 'expired';
+    return i;
+  }
 
   function rand(n) {
     var a = new Uint8Array(n);
@@ -64,24 +142,19 @@ var License = (function () {
     };
   }
 
-  function set(j) { info = j; Store.set('license', j); return j; }
+  function set(j) { info = fromServer(j); Store.set('license', info); return info; }
 
   return {
     testMode: testMode,
     mac: function () { return identity().mac; },
-    info: function () { return info; },
-    canPlay: function () { return !info || info.status !== 'expired'; },
+    info: function () { return offline(); },
+    canPlay: function () { return offline().status !== 'expired'; },
     trialDaysLeft: function () {
-      if (!info) return cfg.trialDays || 7;
-      return Math.max(0, Math.ceil((new Date(info.trialEndsAt) - Date.now()) / 864e5));
+      return Math.max(0, Math.ceil((new Date(offline().trialEndsAt) - now()) / DAY));
     },
     refresh: function () {
-      return call('status').then(set).catch(function () {
-        // Hors ligne : on garde le dernier etat connu (fin d'essai recalculee).
-        if (info && info.status === 'trial' && new Date(info.trialEndsAt) < new Date()) info.status = 'expired';
-        if (info && info.status === 'active' && info.expiresAt && new Date(info.expiresAt) < new Date() - 3 * 864e5) info.status = 'expired';
-        return info;
-      });
+      // Hors ligne ou reponse non signee : dernier etat verifie, recalcule.
+      return call('status').then(set).catch(function () { return offline(); });
     },
     checkout: function (plan) { return call('checkout', { plan: plan }); },
     testPay: function (plan) { return Promise.resolve(set(testCall('pay', { plan: plan }))); },

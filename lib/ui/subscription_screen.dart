@@ -130,7 +130,9 @@ class _PaywallScreenState extends State<PaywallScreen> {
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
               children: [
                 Text(
-                  expired
+                  info.needsOnline
+                      ? tr('pay.offline')
+                      : expired
                       ? (info.plan == null
                           ? tr('pay.trialOver')
                           : tr('pay.subOver'))
@@ -140,9 +142,18 @@ class _PaywallScreenState extends State<PaywallScreen> {
                   style: theme.textTheme.headlineSmall,
                 ),
                 const SizedBox(height: 6),
-                Text(tr('pay.what'),
+                Text(info.needsOnline ? tr('pay.offlineText') : tr('pay.what'),
                     style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant)),
+                const SizedBox(height: 6),
+                Text(tr('pay.oneDevice'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant)),
+                if (lic.error == 'too_many_transfers') ...[
+                  const SizedBox(height: 8),
+                  Text(tr('pay.tooManyTransfers'),
+                      style: theme.textTheme.bodyMedium?.copyWith(color: Colors.redAccent)),
+                ],
                 const SizedBox(height: 18),
                 if (wide)
                   LayoutBuilder(builder: (context, box) {

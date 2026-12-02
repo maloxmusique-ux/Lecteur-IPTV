@@ -1,6 +1,7 @@
-# Compile Canalix pour Android et Windows a chaque modification sur main.
-# Les fichiers prets a installer sont publies dans la release "Derniere version"
-# du depot (onglet Releases), facile a ouvrir depuis un telephone.
+# Compile Canalix a chaque modification sur main, apres les tests.
+# Les fichiers de TEST sont publies dans la pre-version "Derniere version"
+# (onglet Releases). Rien n'est envoye a l'App Store ni a Google Play :
+# la publication en boutique reste une etape manuelle (DEPLOYMENT_V2.md).
 name: Compilation
 
 on:
@@ -38,9 +39,30 @@ jobs:
       - run: flutter analyze
       - run: flutter test
 
+  serveur:
+    name: Serveur (licences, paiements, base)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Types des fonctions et des fichiers du tableau de bord
+        run: |
+          python3 supabase/bundle/build.py
+          git diff --exit-code supabase/bundle || (echo "supabase/bundle pas a jour : lancer python3 supabase/bundle/build.py" && exit 1)
+          deno check supabase/functions/*/index.ts supabase/bundle/*.ts
+      - name: Tests (signature, sessions, Apple, migrations)
+        run: deno test -A supabase/tests/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Licence de la tele
+        run: node tv/test/license.test.js
+
   android:
     name: Android (APK)
-    needs: test
+    needs: [test, serveur]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -126,6 +148,7 @@ jobs:
 
   tv:
     name: Teles Samsung et LG
+    needs: serveur
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

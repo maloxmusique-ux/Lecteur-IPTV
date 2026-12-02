@@ -528,14 +528,14 @@
   function openPaywall() {
     Player.suspend();
     var i = License.info() || {};
-    $('pay-title').textContent = i.status === 'expired' ? (i.plan ? t('pay.subOver') : t('pay.trialOver'))
+    $('pay-title').textContent = i.needsOnline ? t('pay.offline') : i.status === 'expired' ? (i.plan ? t('pay.subOver') : t('pay.trialOver'))
       : i.status === 'trial' ? t('pay.trialLeft', [License.trialDaysLeft()]) : t('pay.choose');
     $('plans').innerHTML = PLANS.map(function (p) {
       var per = p[2] ? money(Math.round(p[1] / p[2])) + ' ' + t('plan.per') : t('plan.once');
       return '<div class="plan focusable" data-plan="' + p[0] + '">' + (p[0] === 'yearly' ? '<span class="b">' + t('plan.best') + '</span>' : '') +
         '<div>' + t('plan.' + p[0]) + '</div><div class="p">' + money(p[1]) + '</div><div class="muted small">' + per + '</div></div>';
     }).join('');
-    $('pay-terms').textContent = t('terms.renew') + ' ' + t('terms.once');
+    $('pay-terms').textContent = t('pay.oneDevice') + ' ' + t('terms.renew') + ' ' + t('terms.once');
     $('pay-qr').classList.add('hidden');
     $('pay-mac').textContent = t('set.mac', [License.mac()]);
     Array.prototype.forEach.call($('plans').querySelectorAll('.plan'), function (el) {

@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/brand.dart';
+import 'license_token.dart';
 import 'store_billing.dart';
 
 enum LicenseStatus { trial, active, expired }
@@ -21,24 +22,29 @@ class Payment {
   final Plan? plan;
   final String receiptUrl;
 
-  const Payment(this.date, this.amountCents, this.currency, this.plan,
-      this.receiptUrl);
+  const Payment(
+    this.date,
+    this.amountCents,
+    this.currency,
+    this.plan,
+    this.receiptUrl,
+  );
 
   factory Payment.fromJson(Map<String, dynamic> j) => Payment(
-        DateTime.tryParse('${j['date']}') ?? DateTime.now(),
-        (j['amount'] as num?)?.toInt() ?? 0,
-        '${j['currency'] ?? 'cad'}',
-        Plan.byName(j['plan'] as String?),
-        '${j['receiptUrl'] ?? ''}',
-      );
+    DateTime.tryParse('${j['date']}') ?? DateTime.now(),
+    (j['amount'] as num?)?.toInt() ?? 0,
+    '${j['currency'] ?? 'cad'}',
+    Plan.byName(j['plan'] as String?),
+    '${j['receiptUrl'] ?? ''}',
+  );
 
   Map<String, dynamic> toJson() => {
-        'date': date.toIso8601String(),
-        'amount': amountCents,
-        'currency': currency,
-        'plan': plan?.name,
-        'receiptUrl': receiptUrl,
-      };
+    'date': date.toIso8601String(),
+    'amount': amountCents,
+    'currency': currency,
+    'plan': plan?.name,
+    'receiptUrl': receiptUrl,
+  };
 }
 
 /// Etat de la licence de cet appareil.
@@ -57,6 +63,10 @@ class LicenseInfo {
   final String source;
   final List<Payment> payments;
 
+  /// Licence pas verifiee aupres du serveur depuis trop longtemps (ou heure
+  /// de l'appareil reculee) : il faut se connecter a Internet.
+  final bool needsOnline;
+
   const LicenseInfo({
     required this.status,
     required this.trialEndsAt,
@@ -65,20 +75,35 @@ class LicenseInfo {
     this.autoRenew = false,
     this.source = '',
     this.payments = const [],
+    this.needsOnline = false,
   });
+
+  LicenseInfo copyWith({LicenseStatus? status, bool? needsOnline}) =>
+      LicenseInfo(
+        status: status ?? this.status,
+        trialEndsAt: trialEndsAt,
+        plan: plan,
+        expiresAt: expiresAt,
+        autoRenew: autoRenew,
+        source: source,
+        payments: payments,
+        needsOnline: needsOnline ?? this.needsOnline,
+      );
 
   bool get canPlay => status != LicenseStatus.expired;
 
   int get trialDaysLeft {
-    final h = trialEndsAt.difference(DateTime.now()).inHours;
+    final h = trialEndsAt.difference(LicenseService.clockNow()).inHours;
     return h <= 0 ? 0 : (h / 24).ceil();
   }
 
   factory LicenseInfo.fromJson(Map<String, dynamic> j) {
     DateTime? d(String k) => j[k] == null ? null : DateTime.tryParse('${j[k]}');
     return LicenseInfo(
-      status: LicenseStatus.values.firstWhere((s) => s.name == j['status'],
-          orElse: () => LicenseStatus.expired),
+      status: LicenseStatus.values.firstWhere(
+        (s) => s.name == j['status'],
+        orElse: () => LicenseStatus.expired,
+      ),
       trialEndsAt: d('trialEndsAt') ?? DateTime.now(),
       plan: Plan.byName(j['plan'] as String?),
       expiresAt: d('expiresAt'),
@@ -92,14 +117,14 @@ class LicenseInfo {
   }
 
   Map<String, dynamic> toJson() => {
-        'status': status.name,
-        'trialEndsAt': trialEndsAt.toIso8601String(),
-        'plan': plan?.name,
-        'expiresAt': expiresAt?.toIso8601String(),
-        'autoRenew': autoRenew,
-        'source': source,
-        'payments': [for (final p in payments) p.toJson()],
-      };
+    'status': status.name,
+    'trialEndsAt': trialEndsAt.toIso8601String(),
+    'plan': plan?.name,
+    'expiresAt': expiresAt?.toIso8601String(),
+    'autoRenew': autoRenew,
+    'source': source,
+    'payments': [for (final p in payments) p.toJson()],
+  };
 }
 
 /// Resultat d'une demande de paiement.
@@ -115,13 +140,30 @@ class CheckoutSession {
 /// et Android). Un secret aleatoire, connu seulement de l'appareil,
 /// empeche quelqu'un d'autre d'annuler ou de modifier son abonnement.
 class LicenseService extends ChangeNotifier {
+  /// Jours sans verification aupres du serveur avant de demander Internet.
+  static const offlineDays = 7;
+
+  /// Horloge protegee (partagee, pour les calculs de jours restants).
+  static TrustedClock _clock = TrustedClock(
+    DateTime.fromMillisecondsSinceEpoch(0),
+  );
+  static DateTime clockNow() => _clock.now();
+
+  /// Licences signees verifiees (cle publique presente et serveur reel).
+  static bool get _signed => Brand.licensePubKey.isNotEmpty && !Brand.testMode;
+
   late SharedPreferences _prefs;
+
+  /// Derniere licence signee valide et heure (protegee) de sa verification.
+  LicenseToken? _token;
+  DateTime? _verifiedAt;
   late String mac;
   late String _secret;
 
   LicenseInfo info = LicenseInfo(
-      status: LicenseStatus.trial,
-      trialEndsAt: DateTime.now().add(const Duration(days: Brand.trialDays)));
+    status: LicenseStatus.trial,
+    trialEndsAt: DateTime.now().add(const Duration(days: Brand.trialDays)),
+  );
 
   bool loading = false;
   String? error;
@@ -148,15 +190,50 @@ class LicenseService extends ChangeNotifier {
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
     await _loadIdentity();
+    _clock = TrustedClock(
+      DateTime.fromMillisecondsSinceEpoch(_prefs.getInt('license_clock') ?? 0),
+    );
+    final v = _prefs.getInt('license_verified');
+    _verifiedAt = v == null ? null : DateTime.fromMillisecondsSinceEpoch(v);
+    LicenseInfo? cachedInfo;
     final cached = _prefs.getString('license_cache');
     if (cached != null) {
       try {
-        info = LicenseInfo.fromJson(jsonDecode(cached) as Map<String, dynamic>);
-        info = _recompute(info);
+        cachedInfo = LicenseInfo.fromJson(
+          jsonDecode(cached) as Map<String, dynamic>,
+        );
       } catch (_) {}
     }
+    if (_signed) {
+      // Seule la licence signee fait foi ; le cache ne sert qu'aux details
+      // (recus, renouvellement).
+      final t = _prefs.getString('license_token');
+      _token = t == null
+          ? null
+          : await LicenseToken.verify(t, Brand.licensePubKey, mac);
+      if (_token != null) {
+        info = _fromToken(_token!, cachedInfo);
+      } else {
+        // Jamais verifie : essai local plafonne a partir du premier lancement.
+        final first =
+            _prefs.getInt('license_first_run') ??
+            _clock.now().millisecondsSinceEpoch;
+        await _prefs.setInt('license_first_run', first);
+        info = LicenseInfo(
+          status: LicenseStatus.trial,
+          trialEndsAt: DateTime.fromMillisecondsSinceEpoch(first)
+              .add(const Duration(days: Brand.trialDays)),
+        );
+      }
+      info = _storeMerge(_recompute(info));
+    } else if (cachedInfo != null) {
+      info = _recompute(cachedInfo);
+    }
     if (_store != null) {
-      _store.addListener(() => _set(_server ?? info));
+      _store.addListener(() {
+        _set(_server ?? info);
+        unawaited(_syncStore());
+      });
       unawaited(_store.init());
     }
     unawaited(refresh());
@@ -187,7 +264,9 @@ class LicenseService extends ChangeNotifier {
     } else {
       final r = Random.secure();
       final bytes = List<int>.generate(6, (_) => r.nextInt(256));
-      bytes[0] = (bytes[0] & 0xFC) | 0x02; // adresse "locale", jamais celle d'un vrai materiel
+      bytes[0] =
+          (bytes[0] & 0xFC) |
+          0x02; // adresse "locale", jamais celle d'un vrai materiel
       mac = bytes
           .map((b) => b.toRadixString(16).padLeft(2, '0'))
           .join(':')
@@ -207,8 +286,14 @@ class LicenseService extends ChangeNotifier {
   LicenseInfo _storeMerge(LicenseInfo i) {
     final st = store;
     if (st == null) return i;
+    // Le serveur a verifie l'achat aupres d'Apple / Google : sa reponse fait foi.
+    if (!Brand.testMode && i.status == LicenseStatus.active) return i;
     final plan = st.entitled;
-    if (plan != null) {
+    // Achat local pas encore confirme par le serveur : on ne le croit que si
+    // le serveur ne peut pas le verifier (boutique pas encore configuree
+    // cote serveur) ou s'il est injoignable depuis peu.
+    final trustLocal = Brand.testMode || _storeUnverifiable;
+    if (plan != null && trustLocal) {
       return LicenseInfo(
         status: LicenseStatus.active,
         trialEndsAt: i.trialEndsAt,
@@ -220,30 +305,44 @@ class LicenseService extends ChangeNotifier {
     }
     if (i.status == LicenseStatus.active && i.source == 'gift') return i;
     return LicenseInfo(
-        status: LicenseStatus.expired, trialEndsAt: DateTime.now(), payments: i.payments);
+      status: LicenseStatus.expired,
+      trialEndsAt: DateTime.now(),
+      payments: i.payments,
+    );
   }
 
   /// Statut recalcule localement (fin d'essai ou d'abonnement sans reseau).
   LicenseInfo _recompute(LicenseInfo i) {
-    final now = DateTime.now();
+    final now = _clock.now();
+    if (_signed && _token != null) {
+      // Trop longtemps sans verification, ou heure de l'appareil reculee.
+      final stale =
+          _verifiedAt == null ||
+          now.difference(_verifiedAt!) > const Duration(days: offlineDays);
+      if ((stale || _clock.rolledBack()) && i.status != LicenseStatus.expired) {
+        return i.copyWith(status: LicenseStatus.expired, needsOnline: true);
+      }
+    }
     // Abonnement echu (3 jours de grace si le renouvellement est en cours).
     final grace = i.autoRenew ? const Duration(days: 3) : Duration.zero;
     if (i.status == LicenseStatus.active &&
         i.expiresAt != null &&
         i.expiresAt!.add(grace).isBefore(now)) {
       return LicenseInfo(
-          status: LicenseStatus.expired,
-          trialEndsAt: i.trialEndsAt,
-          plan: i.plan,
-          expiresAt: i.expiresAt,
-          source: i.source,
-          payments: i.payments);
+        status: LicenseStatus.expired,
+        trialEndsAt: i.trialEndsAt,
+        plan: i.plan,
+        expiresAt: i.expiresAt,
+        source: i.source,
+        payments: i.payments,
+      );
     }
     if (i.status == LicenseStatus.trial && i.trialEndsAt.isBefore(now)) {
       return LicenseInfo(
-          status: LicenseStatus.expired,
-          trialEndsAt: i.trialEndsAt,
-          payments: i.payments);
+        status: LicenseStatus.expired,
+        trialEndsAt: i.trialEndsAt,
+        payments: i.payments,
+      );
     }
     return i;
   }
@@ -251,8 +350,84 @@ class LicenseService extends ChangeNotifier {
   void _set(LicenseInfo i) {
     _server = i;
     info = _storeMerge(_recompute(i));
-    _prefs.setString('license_cache', jsonEncode(info.toJson()));
+    _prefs.setString('license_cache', jsonEncode(_server!.toJson()));
+    _prefs.setInt('license_clock', _clock.floor.millisecondsSinceEpoch);
     notifyListeners();
+  }
+
+  /// Etat tire de la licence signee ; les details non signes (recus,
+  /// renouvellement, source) viennent de la reponse ou du cache.
+  LicenseInfo _fromToken(LicenseToken t, LicenseInfo? extra) {
+    final same = extra != null && extra.plan?.name == t.plan;
+    return LicenseInfo(
+      status: LicenseStatus.values.firstWhere(
+        (s) => s.name == t.status,
+        orElse: () => LicenseStatus.expired,
+      ),
+      trialEndsAt: t.trialEndsAt,
+      plan: Plan.byName(t.plan),
+      expiresAt: t.expiresAt,
+      autoRenew: same && extra.autoRenew,
+      source: same ? extra.source : '',
+      payments: extra?.payments ?? const [],
+    );
+  }
+
+  /// Reponse du serveur -> etat. Avec la cle publique, la licence signee
+  /// est obligatoire et doit concerner cet appareil.
+  Future<LicenseInfo> _fromServer(Map<String, dynamic> j) async {
+    final loose = LicenseInfo.fromJson(j);
+    final st = DateTime.tryParse('${j['serverTime'] ?? ''}');
+    if (!_signed) {
+      if (st != null) _clock.sawServer(st);
+      return loose;
+    }
+    final t = await LicenseToken.verify(
+      '${j['token'] ?? ''}',
+      Brand.licensePubKey,
+      mac,
+    );
+    if (t == null) throw Exception('bad_signature');
+    _clock.sawServer(t.issuedAt);
+    _token = t;
+    _verifiedAt = _clock.now();
+    await _prefs.setString('license_token', '${j['token']}');
+    await _prefs.setInt(
+      'license_verified',
+      _verifiedAt!.millisecondsSinceEpoch,
+    );
+    return _fromToken(t, loose);
+  }
+
+  /// Boutique pas verifiable par le serveur (secret Google absent, etc.).
+  bool _storeUnverifiable = false;
+
+  /// Achats deja envoyes au serveur (identifiant boutique -> donnees).
+  final Map<String, String> _sentReceipts = {};
+
+  /// Envoie au serveur les achats App Store / Google Play a verifier.
+  Future<void> _syncStore() async {
+    final st = _store;
+    if (st == null || Brand.testMode || _erased) return;
+    for (final r in st.receipts) {
+      if (_sentReceipts[r.productId] == r.data) continue;
+      try {
+        final j = await _call('store', {
+          'store': Brand.store,
+          'product': r.productId,
+          'data': r.data,
+        });
+        _sentReceipts[r.productId] = r.data;
+        _storeUnverifiable = false;
+        error = null;
+        _set(await _fromServer(j));
+      } catch (e) {
+        final m = '$e';
+        if (m.contains('store_not_configured')) _storeUnverifiable = true;
+        if (m.contains('too_many_transfers')) error = 'too_many_transfers';
+        _set(_server ?? info);
+      }
+    }
   }
 
   // ------------------------------------------------------------- Serveur
@@ -261,8 +436,10 @@ class LicenseService extends ChangeNotifier {
   /// l'appareil y serait recree.
   bool _erased = false;
 
-  Future<Map<String, dynamic>> _call(String action,
-      [Map<String, Object?> extra = const {}]) async {
+  Future<Map<String, dynamic>> _call(
+    String action, [
+    Map<String, Object?> extra = const {},
+  ]) async {
     if (_erased) throw Exception('erased');
     if (Brand.testMode) return _testCall(action, extra);
     final res = await http
@@ -285,7 +462,11 @@ class LicenseService extends ChangeNotifier {
         .timeout(const Duration(seconds: 20));
     final body = jsonDecode(utf8.decode(res.bodyBytes));
     if (res.statusCode >= 400) {
-      throw Exception(body is Map ? body['error'] ?? 'HTTP ${res.statusCode}' : 'HTTP ${res.statusCode}');
+      throw Exception(
+        body is Map
+            ? body['error'] ?? 'HTTP ${res.statusCode}'
+            : 'HTTP ${res.statusCode}',
+      );
     }
     return body as Map<String, dynamic>;
   }
@@ -295,7 +476,7 @@ class LicenseService extends ChangeNotifier {
     try {
       final j = await _call('status');
       error = null;
-      _set(LicenseInfo.fromJson(j));
+      _set(await _fromServer(j));
     } catch (e) {
       // Hors ligne : on garde le dernier etat connu.
       error = '$e';
@@ -314,7 +495,7 @@ class LicenseService extends ChangeNotifier {
     loading = true;
     notifyListeners();
     try {
-      _set(LicenseInfo.fromJson(await _call('cancel')));
+      _set(await _fromServer(await _call('cancel')));
     } finally {
       loading = false;
       notifyListeners();
@@ -335,6 +516,13 @@ class LicenseService extends ChangeNotifier {
       final j = await _call('delete');
       if (j['deleted'] != true) throw Exception('delete failed');
       _erased = true;
+      for (final k in const [
+        'license_token',
+        'license_verified',
+        'license_cache',
+      ]) {
+        await _prefs.remove(k);
+      }
     } catch (_) {
       _timer = Timer.periodic(const Duration(minutes: 30), (_) => refresh());
       rethrow;
@@ -346,7 +534,7 @@ class LicenseService extends ChangeNotifier {
     loading = true;
     notifyListeners();
     try {
-      _set(LicenseInfo.fromJson(await _call('resume')));
+      _set(await _fromServer(await _call('resume')));
     } finally {
       loading = false;
       notifyListeners();
@@ -359,12 +547,17 @@ class LicenseService extends ChangeNotifier {
     loading = true;
     notifyListeners();
     try {
-      _set(LicenseInfo.fromJson(await _call('redeem', {'code': code})));
+      _set(await _fromServer(await _call('redeem', {'code': code})));
       return null;
     } catch (e) {
       final m = '$e';
-      for (final k in const ['invalid_code', 'used', 'already_redeemed',
-          'already_subscribed', 'already_lifetime']) {
+      for (final k in const [
+        'invalid_code',
+        'used',
+        'already_redeemed',
+        'already_subscribed',
+        'already_lifetime',
+      ]) {
         if (m.contains(k)) return 'code_err_$k';
       }
       return 'code_err_network';
@@ -375,8 +568,9 @@ class LicenseService extends ChangeNotifier {
   }
 
   /// Attend la confirmation du paiement (apres la page de paiement).
-  Future<bool> waitForActivation(
-      {Duration timeout = const Duration(minutes: 15)}) async {
+  Future<bool> waitForActivation({
+    Duration timeout = const Duration(minutes: 15),
+  }) async {
     final end = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(end)) {
       await refresh();
@@ -390,14 +584,17 @@ class LicenseService extends ChangeNotifier {
 
   /// Simule le serveur localement pour essayer les ecrans.
   Future<Map<String, dynamic>> _testCall(
-      String action, Map<String, Object?> extra) async {
+    String action,
+    Map<String, Object?> extra,
+  ) async {
     await Future<void>.delayed(const Duration(milliseconds: 300));
     final raw = _prefs.getString('license_test');
     final now = DateTime.now();
     Map<String, dynamic> s = raw == null
         ? {
-            'trialEndsAt':
-                now.add(const Duration(days: Brand.trialDays)).toIso8601String(),
+            'trialEndsAt': now
+                .add(const Duration(days: Brand.trialDays))
+                .toIso8601String(),
             'payments': <Map<String, dynamic>>[],
           }
         : jsonDecode(raw) as Map<String, dynamic>;
@@ -410,7 +607,11 @@ class LicenseService extends ChangeNotifier {
         s['plan'] = plan.name;
         s['paidAt'] = now.toIso8601String();
         s['expiresAt'] = plan.recurring
-            ? DateTime(now.year, now.month + plan.months, now.day).toIso8601String()
+            ? DateTime(
+                now.year,
+                now.month + plan.months,
+                now.day,
+              ).toIso8601String()
             : null;
         s['autoRenew'] = plan.recurring;
         s['source'] = 'test';
@@ -427,7 +628,10 @@ class LicenseService extends ChangeNotifier {
         if (s['plan'] != null) s['autoRenew'] = true;
       case 'redeem':
         // Codes d'essai : TEST-1M, TEST-12M, TEST-VIE.
-        final code = '${extra['code']}'.toUpperCase().replaceAll(RegExp('[^A-Z0-9]'), '');
+        final code = '${extra['code']}'.toUpperCase().replaceAll(
+          RegExp('[^A-Z0-9]'),
+          '',
+        );
         const months = {'TEST1M': 1, 'TEST12M': 12, 'TESTVIE': 0};
         final m = months[code];
         if (m == null) throw Exception('invalid_code');
@@ -440,24 +644,34 @@ class LicenseService extends ChangeNotifier {
           s['plan'] = 'lifetime';
           s['expiresAt'] = null;
         } else {
-          final cur = s['expiresAt'] == null ? null : DateTime.parse(s['expiresAt'] as String);
+          final cur = s['expiresAt'] == null
+              ? null
+              : DateTime.parse(s['expiresAt'] as String);
           final base = cur != null && cur.isAfter(now) ? cur : now;
           s['plan'] = m == 1 ? 'monthly' : 'yearly';
-          s['expiresAt'] = DateTime(base.year, base.month + m, base.day).toIso8601String();
+          s['expiresAt'] = DateTime(
+            base.year,
+            base.month + m,
+            base.day,
+          ).toIso8601String();
         }
         s['autoRenew'] = false;
         s['source'] = 'gift';
       case 'reset':
         s = {
           'trialEndsAt': now
-              .add(Duration(days: extra['expired'] == true ? -1 : Brand.trialDays))
+              .add(
+                Duration(days: extra['expired'] == true ? -1 : Brand.trialDays),
+              )
               .toIso8601String(),
           'payments': <Map<String, dynamic>>[],
         };
     }
     await _prefs.setString('license_test', jsonEncode(s));
     final plan = s['plan'] as String?;
-    final exp = s['expiresAt'] == null ? null : DateTime.parse(s['expiresAt'] as String);
+    final exp = s['expiresAt'] == null
+        ? null
+        : DateTime.parse(s['expiresAt'] as String);
     final active = plan != null && (exp == null || exp.isAfter(now));
     final trialEnd = DateTime.parse(s['trialEndsAt'] as String);
     return {

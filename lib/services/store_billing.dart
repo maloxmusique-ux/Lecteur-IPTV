@@ -7,6 +7,14 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../config/brand.dart';
 
+/// Preuve d'achat a faire verifier par le serveur : transaction signee
+/// par Apple (StoreKit 2) ou jeton d'achat Google Play.
+class StoreReceipt {
+  final String productId;
+  final String data;
+  const StoreReceipt(this.productId, this.data);
+}
+
 /// Achats integres de l'App Store et de Google Play.
 ///
 /// L'abonnement appartient au compte Apple / Google de l'utilisateur
@@ -22,6 +30,10 @@ class StoreBilling extends ChangeNotifier {
   /// Forfait actif selon la boutique (null = aucun).
   Plan? entitled;
   DateTime? lastPurchase;
+
+  /// Dernieres preuves d'achat recues de la boutique (par produit).
+  final Map<String, StoreReceipt> _receipts = {};
+  List<StoreReceipt> get receipts => _receipts.values.toList();
 
   Completer<bool>? _buying;
   final Set<Plan> _seen = {};
@@ -76,6 +88,8 @@ class StoreBilling extends ChangeNotifier {
       switch (p.status) {
         case PurchaseStatus.purchased:
         case PurchaseStatus.restored:
+          final proof = p.verificationData.serverVerificationData;
+          if (proof.isNotEmpty) _receipts[p.productID] = StoreReceipt(p.productID, proof);
           if (plan != null) {
             _seen.add(plan);
             entitled = _best({?entitled, plan});

@@ -35,6 +35,12 @@ class Brand {
   static const licenseKey = String.fromEnvironment('LICENSE_KEY',
       defaultValue: 'sb_publishable_UranNxbB2tu9056H1dpACg_EQ33pwju');
 
+  /// Cle publique Ed25519 du serveur (base64url) : verifie les licences
+  /// signees. Elle se lit apres le deploiement : GET .../license?pubkey
+  /// Vide = licences non verifiees (a eviter en production).
+  static const licensePubKey = String.fromEnvironment('LICENSE_PUBKEY',
+      defaultValue: '');
+
   static bool get testMode => licenseApi.isEmpty;
 
   /// Canal de distribution, fixe a la compilation (--dart-define=STORE=...).
