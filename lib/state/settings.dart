@@ -59,6 +59,9 @@ class Settings extends ChangeNotifier {
   int recPadBefore = 1;
   int recPadAfter = 3;
 
+  /// Effacer les enregistrements termines apres N jours (0 = jamais).
+  int recKeepDays = 0;
+
   /// Code parental (vide = desactive).
   String parentalPin = '';
 
@@ -128,6 +131,7 @@ class Settings extends ChangeNotifier {
         'recFolder': recFolder,
         'recBefore': recPadBefore,
         'recAfter': recPadAfter,
+        'recKeep': recKeepDays,
         'pin': parentalPin,
         'lockAdult': lockAdult,
         'fit': videoFit.index,
@@ -153,6 +157,7 @@ class Settings extends ChangeNotifier {
     recFolder = v('recFolder', '');
     recPadBefore = v('recBefore', 1);
     recPadAfter = v('recAfter', 3);
+    recKeepDays = v('recKeep', 0);
     parentalPin = v('pin', '');
     lockAdult = v('lockAdult', true);
     videoFit = VideoFit.values[v<int>('fit', 0).clamp(0, VideoFit.values.length - 1)];

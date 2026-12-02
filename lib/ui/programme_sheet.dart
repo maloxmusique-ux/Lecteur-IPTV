@@ -142,8 +142,16 @@ class _ProgrammeSheet extends StatelessWidget {
                 ok ? tr('home.sent', [home.name]) : tr('home.sendFailed', [home.name]));
           }
         } else if (mode == RecRepeat.once) {
+          // Chaque enregistrement prend une connexion chez le fournisseur.
+          final others = recorder.overlapping(source.id, p.start, p.stop).length;
+          final max = app.account?.maxConnections ?? 0;
           recorder.scheduleProgramme(source, c, p);
           toast(host, live ? tr('rec.started') : tr('rec.scheduled'));
+          if (others > 0 && host.mounted) {
+            toast(host, max > 0 && others + 1 >= max
+                ? tr('rec.conflictFull', [others + 1, max])
+                : tr('rec.conflict', [others]));
+          }
           await iosRecordHint(host);
         } else {
           recorder.addRule(source, c, p, mode);

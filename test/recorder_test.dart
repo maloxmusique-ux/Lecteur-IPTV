@@ -75,4 +75,31 @@ void main() {
     expect(recFailReason('HTTP 403'), contains('403'));
     rec.dispose();
   });
+
+  test('Chevauchements et nettoyage automatique', () async {
+    final tmp = await Directory.systemTemp.createTemp('cx_clean');
+    final rec = await _service(tmp);
+    final ch = Channel(id: 'c', name: 'C', url: 'http://127.0.0.1:1/x.ts', logo: '', group: '', type: ContentType.live);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final day = 86400000;
+    final f = File('${tmp.path}/vieux.ts')..writeAsBytesSync(List.filled(10, 1));
+    rec.items.addAll([
+      Recording(id: 'a', sourceId: 's', channel: ch, title: 'A', kind: RecKind.live, url: ch.url,
+          start: now + 3600000, stop: now + 7200000),
+      Recording(id: 'b', sourceId: 'autre', channel: ch, title: 'B', kind: RecKind.live, url: ch.url,
+          start: now + 3600000, stop: now + 7200000),
+      Recording(id: 'old', sourceId: 's', channel: ch, title: 'Vieux', kind: RecKind.live, url: ch.url,
+          start: now - 40 * day, stop: now - 40 * day + 3600000, status: RecStatus.done, path: f.path, bytes: 10),
+      Recording(id: 'new', sourceId: 's', channel: ch, title: 'Recent', kind: RecKind.live, url: ch.url,
+          start: now - day, stop: now - day + 3600000, status: RecStatus.done, bytes: 10),
+    ]);
+    expect(rec.overlapping('s', now + 5400000, now + 9000000).map((r) => r.id), ['a']);
+    expect(await rec.cleanup(), 0, reason: 'desactive par defaut');
+    rec.settings.update((s) => s.recKeepDays = 30);
+    expect(await rec.cleanup(), 1);
+    expect(rec.items.any((r) => r.id == 'old'), isFalse);
+    expect(f.existsSync(), isFalse);
+    expect(rec.items.any((r) => r.id == 'new'), isTrue);
+    rec.dispose();
+  });
 }

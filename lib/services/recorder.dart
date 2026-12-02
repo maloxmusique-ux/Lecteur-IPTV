@@ -22,6 +22,7 @@ String recFailReason(String err) {
   if (e == 'missed') return tr('rec.err.missed');
   if (e == 'interrupted') return tr('rec.err.interrupted');
   if (e == 'empty') return tr('rec.err.empty');
+  if (e == 'disk_full' || e.contains('no space') || e.contains('errno = 28')) return tr('rec.err.diskFull');
   final code = int.tryParse(RegExp(r'http (\d{3})').firstMatch(e)?.group(1) ?? '');
   if (code == 404) return tr('rec.err.notFound');
   if (code != null && code >= 400 && code < 600) return tr('rec.err.refused', [code]);
@@ -278,6 +279,7 @@ class RecordingService extends ChangeNotifier {
       }
     }
     _save();
+    unawaited(cleanup());
     _timer = Timer.periodic(const Duration(seconds: 5), (_) => _tick());
     _tick();
   }
@@ -562,6 +564,35 @@ class RecordingService extends ChangeNotifier {
       .firstOrNull;
 
   int get activeCount => items.where((r) => r.active).length;
+
+  /// Enregistrements de la meme source qui se chevauchent avec [start, stop].
+  /// Chaque enregistrement utilise une connexion chez le fournisseur.
+  List<Recording> overlapping(String sourceId, int start, int stop) => items
+      .where((r) =>
+          r.sourceId == sourceId &&
+          r.kind == RecKind.live &&
+          (r.status == RecStatus.scheduled || r.status == RecStatus.recording) &&
+          r.start < stop &&
+          r.stop > start)
+      .toList();
+
+  /// Efface les enregistrements termines plus vieux que le reglage.
+  /// Renvoie le nombre d'enregistrements effaces.
+  Future<int> cleanup({int? nowMs}) async {
+    final days = settings.recKeepDays;
+    if (days <= 0) return 0;
+    final limit = (nowMs ?? DateTime.now().millisecondsSinceEpoch) - days * 86400000;
+    final old = items
+        .where((r) => r.status == RecStatus.done && r.stop < limit)
+        .toList();
+    for (final r in old) {
+      await delete(r);
+    }
+    return old.length;
+  }
+
+  /// Espace minimal libre pour commencer un enregistrement (500 Mo).
+  static const minFreeBytes = 500 * 1024 * 1024;
 
   /// Programme l'enregistrement d'une emission (avec marges).
   Recording scheduleProgramme(Source s, Channel c, Programme p) {
@@ -865,8 +896,14 @@ class RecordingService extends ChangeNotifier {
     }
   }
 
+  int _lastCleanup = 0;
+
   void _tick() {
     final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastCleanup > 3600000) {
+      _lastCleanup = now;
+      unawaited(cleanup());
+    }
     if (rules.isNotEmpty && now - _lastRules > 60000) applyRules();
     for (final r in items) {
       if (r.status != RecStatus.scheduled || _jobs.containsKey(r.id)) continue;
@@ -897,6 +934,11 @@ class RecordingService extends ChangeNotifier {
     });
 
     try {
+      // Disque presque plein : on n'essaie pas (fichier vide garanti).
+      final st = await storage();
+      if (st != null && st.free >= 0 && st.free < minFreeBytes) {
+        throw const FileSystemException('disk_full');
+      }
       if (r.path.isEmpty) {
         final dir = await folder();
         r.path = '${dir.path}${Platform.pathSeparator}${_fileName(r)}';
@@ -914,7 +956,7 @@ class RecordingService extends ChangeNotifier {
       }
     } catch (e) {
       r.status = RecStatus.failed;
-      r.error = '$e';
+      r.error = e is FileSystemException && e.message == 'disk_full' ? 'disk_full' : '$e';
     } finally {
       _jobs.remove(r.id);
       _save();

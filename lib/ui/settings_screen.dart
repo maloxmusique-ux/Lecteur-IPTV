@@ -419,6 +419,21 @@ class SettingsView extends StatelessWidget {
             },
           ),
 
+          ListTile(
+            leading: const Icon(Icons.auto_delete_outlined),
+            title: Text(tr('settings.recKeep')),
+            subtitle: Text(s.recKeepDays == 0
+                ? tr('settings.recKeepNever')
+                : tr('settings.recKeepValue', [s.recKeepDays])),
+            onTap: () async {
+              final d = await pick<int>(tr('settings.recKeep'), [
+                (0, tr('settings.recKeepNever')),
+                for (final n in [7, 14, 30, 60, 90]) (n, tr('settings.recKeepValue', [n])),
+              ], s.recKeepDays);
+              if (d != null) s.update((x) => x.recKeepDays = d);
+            },
+          ),
+
           // ------------------------------------------ Controle parental
           section(tr('settings.parental')),
           ListTile(

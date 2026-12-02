@@ -202,6 +202,12 @@ const Map<String, List<String>> kStrings = {
   'search.empty': ['Tape au moins 2 lettres.', 'Type at least 2 letters.', 'Escribe al menos 2 letras.', 'Digite pelo menos 2 letras.'],
   'search.onNow': ['En ce moment sur {0}', 'Now on {0}', 'Ahora en {0}', 'Agora em {0}'],
   'search.later': ['{0} sur {1}', '{0} on {1}', '{0} en {1}', '{0} em {1}'],
+  'rec.err.diskFull': ['Plus assez d\'espace sur l\'appareil (500 Mo minimum). Libère de la place ou change de dossier.', 'Not enough space on the device (500 MB minimum). Free up space or change the folder.', 'No hay espacio suficiente (mínimo 500 MB). Libera espacio o cambia de carpeta.', 'Espaço insuficiente no aparelho (mínimo 500 MB). Libere espaço ou mude a pasta.'],
+  'settings.recKeep': ['Effacer les vieux enregistrements', 'Delete old recordings', 'Borrar grabaciones antiguas', 'Apagar gravações antigas'],
+  'settings.recKeepNever': ['Jamais', 'Never', 'Nunca', 'Nunca'],
+  'settings.recKeepValue': ['Après {0} jours', 'After {0} days', 'Después de {0} días', 'Depois de {0} dias'],
+  'rec.conflict': ['Attention : {0} autre(s) enregistrement(s) en même temps. Chacun utilise une connexion de ton abonnement IPTV.', 'Note: {0} other recording(s) at the same time. Each one uses a connection of your IPTV plan.', 'Atención: {0} otra(s) grabación(es) a la vez. Cada una usa una conexión de tu plan IPTV.', 'Atenção: {0} outra(s) gravação(ões) ao mesmo tempo. Cada uma usa uma conexão do seu plano IPTV.'],
+  'rec.conflictFull': ['{0} enregistrements en même temps pour {1} connexion(s) permise(s) : certains risquent d\'échouer, et tu ne pourras rien regarder pendant ce temps.', '{0} recordings at once for {1} allowed connection(s): some may fail, and you will not be able to watch anything meanwhile.', '{0} grabaciones a la vez para {1} conexión(es) permitida(s): algunas pueden fallar y no podrás ver nada mientras tanto.', '{0} gravações ao mesmo tempo para {1} conexão(ões) permitida(s): algumas podem falhar e você não poderá assistir nada enquanto isso.'],
   // ---------------------------------------------------------- Diagnostic
   'diag.title': ['Diagnostic du flux', 'Stream diagnostics', 'Diagnóstico del flujo', 'Diagnóstico do fluxo'],
   'diag.run': ['Diagnostic', 'Diagnostics', 'Diagnóstico', 'Diagnóstico'],
