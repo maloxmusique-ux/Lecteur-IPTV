@@ -59,7 +59,7 @@ sont pas vérifiées par l'app.
 | Stripe | Developers > Webhooks | `https://buiiywtufkkcmsxtwxwa.supabase.co/functions/v1/stripe-webhook` ; événements : `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`, `charge.dispute.created` |
 | App Store Connect | App > App Information > App Store Server Notifications (V2), Production et Sandbox | `https://buiiywtufkkcmsxtwxwa.supabase.co/functions/v1/store-notifications?store=apple` |
 | Google Cloud Pub/Sub + Play Console | Sujet Pub/Sub, abonnement « push », puis Monétisation > Notifications en temps réel | `https://buiiywtufkkcmsxtwxwa.supabase.co/functions/v1/store-notifications?store=google&k=<GOOGLE_RTDN_TOKEN>` |
-| Google Play Console | Utilisateurs et autorisations : inviter le compte de service avec « Voir les données financières » et « Gérer les commandes » | — |
+| Google Play Console | Utilisateurs et autorisations : inviter le compte de service avec « Voir les données financières » et « Gérer les commandes » | Adresse courriel du compte de service |
 
 ## 7. Vérifications après déploiement
 
