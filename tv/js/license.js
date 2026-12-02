@@ -11,21 +11,14 @@ var License = (function () {
   }
   function hex(b) { return ('0' + b.toString(16)).slice(-2).toUpperCase(); }
 
-  /** Adresse MAC : la vraie sur Samsung, sinon une adresse generee une fois. */
+  /** Identifiant de l'appareil : genere une fois au hasard (format type MAC,
+   *  jamais l'adresse materielle de la tele, qui serait une donnee personnelle). */
   function identity() {
     var id = Store.get('device', null);
     if (id && id.mac && id.secret) return id;
-    var mac = null;
-    try {
-      if (window.webapis && webapis.network && webapis.network.getMac) {
-        mac = String(webapis.network.getMac()).toUpperCase();
-      }
-    } catch (e) {}
-    if (!mac || !/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac)) {
-      var b = rand(6);
-      b[0] = (b[0] & 0xfc) | 0x02; // adresse locale, jamais celle d'un materiel
-      mac = Array.prototype.map.call(b, hex).join(':');
-    }
+    var b = rand(6);
+    b[0] = (b[0] & 0xfc) | 0x02; // adresse "locale", jamais celle d'un materiel
+    var mac = Array.prototype.map.call(b, hex).join(':');
     var secret = btoa(String.fromCharCode.apply(null, rand(24))).replace(/[+/=]/g, 'x');
     id = { mac: mac, secret: secret };
     Store.set('device', id);

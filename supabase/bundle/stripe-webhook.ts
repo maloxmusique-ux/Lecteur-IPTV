@@ -1,8 +1,11 @@
+// Fichier genere par supabase/bundle/build.py a partir de supabase/functions/stripe-webhook.
+// Ne pas modifier a la main : modifier les sources puis relancer le script.
 import Stripe from "npm:stripe@17.7.0";
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 
-// ---- partage (_shared/common.ts) ----
+// ---- _shared/common.ts ----
 // Outils partages par les fonctions de licence.
+
 
 // Stripe refuse une cle vide au demarrage : valeur de remplacement tant
 // que STRIPE_SECRET_KEY n'est pas configuree (les paiements echouent alors).
@@ -57,23 +60,52 @@ export function periodEnd(sub: Stripe.Subscription): string | null {
   return end ? new Date(end * 1000).toISOString() : null;
 }
 
-/** Enregistre l'etat d'un abonnement Stripe dans la table licenses. */
+/** Erreur de base de donnees : on la remonte (Stripe reessaiera). */
+// deno-lint-ignore no-explicit-any
+export function must<T extends { error: any }>(r: T): T {
+  if (r.error) throw r.error;
+  return r;
+}
+
+/** Jours de grace quand un renouvellement par carte echoue. */
+export const GRACE_DAYS = 3;
+
+/** Enregistre l'etat d'un abonnement Stripe dans la table licenses.
+ *  Un abonnement en retard de paiement (past_due) ne garde l'acces que
+ *  jusqu'a la fin de la periode payee + 3 jours. Un acces a vie ou offert
+ *  n'est jamais ecrase par un evenement d'abonnement. */
 export async function saveSubscription(sub: Stripe.Subscription, mac?: string) {
   const device = mac ?? sub.metadata?.mac;
   if (!device) return;
+  const { data: cur } = must(await db.from("licenses").select("*").eq("mac", device).maybeSingle());
+  if (cur) {
+    const curActive = cur.status !== "expired" && (cur.expires_at === null || new Date(cur.expires_at) > new Date());
+    if (curActive && cur.plan === "lifetime") return;
+    // Un achat App Store / Google Play actif n'est pas remplace (le paiement
+    // Stripe est refuse en amont). Un acces offert, lui, est remplace par l'abonnement paye.
+    if (curActive && (cur.source === "apple" || cur.source === "google")) return;
+    if (cur.stripe_subscription_id && cur.stripe_subscription_id !== sub.id) return;
+  }
   const plan = sub.metadata?.plan ?? "monthly";
   const alive = ["active", "trialing", "past_due"].includes(sub.status);
-  await db.from("licenses").upsert({
+  let expires = periodEnd(sub);
+  if (sub.status === "past_due") {
+    const paid = cur?.paid_through ? new Date(cur.paid_through) : new Date();
+    const limit = new Date(paid.getTime() + GRACE_DAYS * 86400000).toISOString();
+    if (!expires || limit < expires) expires = limit;
+  }
+  must(await db.from("licenses").upsert({
     mac: device,
     plan,
     status: alive ? (sub.cancel_at_period_end ? "canceled" : "active") : "expired",
-    expires_at: periodEnd(sub),
+    expires_at: alive ? expires : (expires ?? new Date().toISOString()),
+    paid_through: sub.status === "past_due" ? (cur?.paid_through ?? null) : periodEnd(sub),
     auto_renew: alive && !sub.cancel_at_period_end,
     source: "stripe",
     stripe_customer_id: typeof sub.customer === "string" ? sub.customer : sub.customer?.id,
     stripe_subscription_id: sub.id,
     updated_at: new Date().toISOString(),
-  });
+  }));
 }
 
 /** Forfait correspondant a une duree offerte. */
@@ -87,19 +119,28 @@ export function planForMonths(months: number): string {
  * Une duree s'ajoute a l'acces offert deja en cours. Renvoie une erreur si
  * l'appareil a un abonnement payant qui se renouvelle (a annuler d'abord).
  */
+/** Raison pour laquelle on ne peut pas offrir d'acces (null = possible). */
+export async function grantBlocker(mac: string): Promise<string | null> {
+  const { data: l } = must(await db.from("licenses").select("*").eq("mac", mac).maybeSingle());
+  const active = l && l.status !== "expired" && (l.expires_at === null || new Date(l.expires_at) > new Date());
+  if (active && l.source !== "gift" && l.auto_renew) return "already_subscribed";
+  if (active && l.plan === "lifetime") return "already_lifetime";
+  return null;
+}
+
 export async function grantAccess(mac: string, months: number, note: string | null): Promise<string | null> {
-  const { data: l } = await db.from("licenses").select("*").eq("mac", mac).maybeSingle();
+  const blocked = await grantBlocker(mac);
+  if (blocked) return blocked;
+  const { data: l } = must(await db.from("licenses").select("*").eq("mac", mac).maybeSingle());
   const now = new Date();
   const active = l && l.status !== "expired" && (l.expires_at === null || new Date(l.expires_at) > now);
-  if (active && l.source === "stripe" && l.auto_renew) return "already_subscribed";
-  if (active && l.plan === "lifetime") return "already_lifetime";
   let expires: string | null = null;
   if (months > 0) {
     const base = active && l.expires_at ? new Date(l.expires_at) : now;
     base.setMonth(base.getMonth() + months);
     expires = base.toISOString();
   }
-  await db.from("licenses").upsert({
+  must(await db.from("licenses").upsert({
     mac,
     plan: planForMonths(months),
     status: "active",
@@ -109,69 +150,162 @@ export async function grantAccess(mac: string, months: number, note: string | nu
     stripe_subscription_id: null,
     note,
     updated_at: now.toISOString(),
-  });
+  }));
   return null;
 }
 
-// ---- fonction ----
-// Evenements Stripe : paiements, renouvellements, annulations.
+// ---- stripe-webhook/index.ts ----
+// Evenements Stripe : paiements, renouvellements, annulations, echecs,
+// remboursements et contestations.
+//
+// Securite (V2) :
+//  - signature Stripe obligatoire (STRIPE_WEBHOOK_SECRET) ;
+//  - chaque evenement n'agit qu'une fois (table stripe_events) ;
+//  - l'acces a vie n'est donne que si le paiement est reellement encaisse
+//    (payment_status = paid, ou evenement async_payment_succeeded) ;
+//  - un remboursement complet ou une contestation retire l'acces paye ;
+//  - toute erreur de base de donnees renvoie 500 : Stripe reessaie.
+
 
 async function addPayment(p: {
   id: string; mac: string; plan?: string | null; amount: number; currency: string; receipt?: string | null;
 }) {
-  await db.from("payments").upsert({
+  // L'appareil a pu etre supprime entre-temps : on archive le montant seul.
+  const { data: d } = must(await db.from("devices").select("mac").eq("mac", p.mac).maybeSingle());
+  if (!d) {
+    must(await db.from("payments_archive").upsert({
+      id: p.id, plan: p.plan ?? null, amount_cents: p.amount, currency: p.currency, paid_at: new Date().toISOString(),
+    }));
+    return;
+  }
+  must(await db.from("payments").upsert({
     id: p.id,
     mac: p.mac,
     plan: p.plan ?? null,
     amount_cents: p.amount,
     currency: p.currency,
     receipt_url: p.receipt ?? null,
+  }));
+}
+
+/** Achat a vie encaisse : licence a vie + arret de l'abonnement en cours. */
+async function grantLifetime(s: Stripe.Checkout.Session) {
+  const mac = s.metadata?.mac ?? s.client_reference_id;
+  if (!mac) return;
+  const { data: d } = must(await db.from("devices").select("mac").eq("mac", mac).maybeSingle());
+  if (!d) return; // appareil supprime : rien a debloquer
+  const { data: old } = must(await db.from("licenses").select("stripe_subscription_id").eq("mac", mac).maybeSingle());
+  if (old?.stripe_subscription_id) {
+    // Plus besoin de payer chaque mois : l'abonnement est arrete.
+    try { await stripe.subscriptions.cancel(old.stripe_subscription_id); } catch (_) { /* deja termine */ }
+  }
+  must(await db.from("licenses").upsert({
+    mac, plan: "lifetime", status: "active", expires_at: null, auto_renew: false,
+    paid_through: null,
+    source: "stripe",
+    stripe_customer_id: typeof s.customer === "string" ? s.customer : null,
+    stripe_subscription_id: null,
+    note: null,
+    updated_at: new Date().toISOString(),
+  }));
+  let receipt: string | null = null;
+  if (typeof s.payment_intent === "string") {
+    const pi = await stripe.paymentIntents.retrieve(s.payment_intent, { expand: ["latest_charge"] });
+    // deno-lint-ignore no-explicit-any
+    receipt = (pi.latest_charge as any)?.receipt_url ?? null;
+  }
+  await addPayment({
+    id: String(s.payment_intent ?? s.id), mac, plan: "lifetime",
+    amount: s.amount_total ?? 0, currency: s.currency ?? "cad", receipt,
   });
 }
 
+/** Appareil concerne par un paiement (metadonnees, sinon client Stripe). */
+async function macForCharge(ch: Stripe.Charge): Promise<string | null> {
+  if (ch.metadata?.mac) return ch.metadata.mac;
+  if (typeof ch.payment_intent === "string") {
+    const pi = await stripe.paymentIntents.retrieve(ch.payment_intent);
+    if (pi.metadata?.mac) return pi.metadata.mac;
+  }
+  const customer = typeof ch.customer === "string" ? ch.customer : ch.customer?.id;
+  if (customer) {
+    const { data } = must(await db.from("licenses").select("mac").eq("stripe_customer_id", customer).maybeSingle());
+    return data?.mac ?? null;
+  }
+  return null;
+}
+
+/** Remboursement complet ou contestation : l'acces paye par Stripe s'arrete. */
+async function withdraw(mac: string, reason: string) {
+  const { data: l } = must(await db.from("licenses").select("*").eq("mac", mac).maybeSingle());
+  if (!l || l.source !== "stripe") return; // un acces offert ou boutique n'est pas touche
+  if (l.stripe_subscription_id) {
+    try { await stripe.subscriptions.cancel(l.stripe_subscription_id); } catch (_) { /* deja termine */ }
+  }
+  must(await db.from("licenses").update({
+    status: "expired", auto_renew: false, expires_at: new Date().toISOString(),
+    note: reason, updated_at: new Date().toISOString(),
+  }).eq("mac", mac));
+}
+
+function subIdOf(inv: Stripe.Invoice): string | null {
+  // deno-lint-ignore no-explicit-any
+  const i = inv as any;
+  const id = i.subscription ?? i.parent?.subscription_details?.subscription;
+  return id ? String(typeof id === "string" ? id : id.id) : null;
+}
+
 Deno.serve(async (req) => {
+  const secret = Deno.env.get("STRIPE_WEBHOOK_SECRET") ?? "";
+  if (!secret) {
+    console.error("STRIPE_WEBHOOK_SECRET manquant");
+    return new Response("not configured", { status: 500 });
+  }
   const sig = req.headers.get("Stripe-Signature");
   const body = await req.text();
   let event: Stripe.Event;
   try {
-    event = await stripe.webhooks.constructEventAsync(
-      body, sig ?? "", Deno.env.get("STRIPE_WEBHOOK_SECRET") ?? "", undefined, cryptoProvider,
-    );
+    event = await stripe.webhooks.constructEventAsync(body, sig ?? "", secret, undefined, cryptoProvider);
   } catch (_) {
     return new Response("bad signature", { status: 400 });
   }
 
+  // Deja traite ? (Stripe renvoie parfois le meme evenement.)
+  const { data: seen } = await db.from("stripe_events").select("id").eq("id", event.id).maybeSingle();
+  if (seen) return new Response("ok (duplicate)");
+
   try {
     switch (event.type) {
-      case "checkout.session.completed": {
+      case "checkout.session.completed":
+      case "checkout.session.async_payment_succeeded": {
         const s = event.data.object as Stripe.Checkout.Session;
         const mac = s.metadata?.mac ?? s.client_reference_id;
-        const plan = s.metadata?.plan ?? null;
         if (!mac) break;
         if (s.mode === "payment") {
-          // Achat a vie.
-          await db.from("licenses").upsert({
-            mac, plan: "lifetime", status: "active", expires_at: null, auto_renew: false,
-            source: "stripe",
-            stripe_customer_id: typeof s.customer === "string" ? s.customer : null,
-            stripe_subscription_id: null,
-            updated_at: new Date().toISOString(),
-          });
-          let receipt: string | null = null;
-          if (typeof s.payment_intent === "string") {
-            const pi = await stripe.paymentIntents.retrieve(s.payment_intent, { expand: ["latest_charge"] });
-            // deno-lint-ignore no-explicit-any
-            receipt = (pi.latest_charge as any)?.receipt_url ?? null;
-          }
-          await addPayment({
-            id: String(s.payment_intent ?? s.id), mac, plan,
-            amount: s.amount_total ?? 0, currency: s.currency ?? "cad", receipt,
-          });
+          // Paiement differe (ex. virement) : on attend async_payment_succeeded.
+          if (s.payment_status !== "paid") break;
+          await grantLifetime(s);
         } else if (typeof s.subscription === "string") {
           // Nouvel abonnement : on arrete l'ancien s'il existe (changement de forfait).
-          const { data: old } = await db.from("licenses").select("stripe_subscription_id").eq("mac", mac).maybeSingle();
+          const { data: old } = must(await db.from("licenses").select("stripe_subscription_id, plan, status, expires_at, source")
+            .eq("mac", mac).maybeSingle());
+          const oldActive = old && old.status !== "expired" && (old.expires_at === null || new Date(old.expires_at) > new Date());
+          if (oldActive && old.plan === "lifetime") {
+            // Deja a vie : ce nouvel abonnement est inutile, on l'arrete et on rembourse.
+            try {
+              await stripe.subscriptions.cancel(s.subscription);
+              if (typeof s.invoice === "string") {
+                const inv = await stripe.invoices.retrieve(s.invoice);
+                // deno-lint-ignore no-explicit-any
+                const pi = (inv as any).payment_intent;
+                if (pi) await stripe.refunds.create({ payment_intent: String(typeof pi === "string" ? pi : pi.id) });
+              }
+            } catch (e) { console.error("doublon a vie", e); }
+            break;
+          }
           if (old?.stripe_subscription_id && old.stripe_subscription_id !== s.subscription) {
             try { await stripe.subscriptions.cancel(old.stripe_subscription_id); } catch (_) { /* deja termine */ }
+            must(await db.from("licenses").update({ stripe_subscription_id: null }).eq("mac", mac));
           }
           const sub = await stripe.subscriptions.retrieve(s.subscription);
           await saveSubscription(sub, mac);
@@ -179,33 +313,67 @@ Deno.serve(async (req) => {
         break;
       }
 
+      case "checkout.session.async_payment_failed":
+        // Rien n'a ete encaisse : aucun acces n'avait ete donne.
+        break;
+
       case "invoice.paid": {
         const inv = event.data.object as Stripe.Invoice;
-        // deno-lint-ignore no-explicit-any
-        const subId = (inv as any).subscription ?? (inv as any).parent?.subscription_details?.subscription;
+        const subId = subIdOf(inv);
         if (!subId) break;
-        const sub = await stripe.subscriptions.retrieve(String(subId));
+        const sub = await stripe.subscriptions.retrieve(subId);
         await saveSubscription(sub);
         if (sub.metadata?.mac && inv.amount_paid > 0) {
           await addPayment({
-            id: inv.id ?? String(Date.now()), mac: sub.metadata.mac, plan: sub.metadata.plan,
+            id: inv.id ?? `inv:${event.id}`, mac: sub.metadata.mac, plan: sub.metadata.plan,
             amount: inv.amount_paid, currency: inv.currency, receipt: inv.hosted_invoice_url,
           });
         }
         break;
       }
 
+      case "invoice.payment_failed": {
+        // Renouvellement refuse : l'abonnement passe en retard (past_due),
+        // l'acces reste 3 jours apres la fin de la periode payee.
+        const inv = event.data.object as Stripe.Invoice;
+        const subId = subIdOf(inv);
+        if (!subId) break;
+        await saveSubscription(await stripe.subscriptions.retrieve(subId));
+        break;
+      }
+
       case "customer.subscription.updated":
       case "customer.subscription.deleted": {
-        const sub = event.data.object as Stripe.Subscription;
-        // On ne touche qu'a l'abonnement actuel de l'appareil.
-        const { data: l } = await db.from("licenses").select("stripe_subscription_id")
-          .eq("mac", sub.metadata?.mac ?? "").maybeSingle();
-        if (l && l.stripe_subscription_id && l.stripe_subscription_id !== sub.id) break;
+        // On relit l'abonnement : l'ordre d'arrivee des evenements n'importe pas.
+        const evSub = event.data.object as Stripe.Subscription;
+        let sub = evSub;
+        try { sub = await stripe.subscriptions.retrieve(evSub.id); } catch (_) { /* on garde la copie recue */ }
         await saveSubscription(sub);
         break;
       }
+
+      case "charge.refunded": {
+        const ch = event.data.object as Stripe.Charge;
+        const mac = await macForCharge(ch);
+        if (!mac) break;
+        must(await db.from("payments").upsert({
+          id: `refund:${ch.id}`, mac, plan: "refund",
+          amount_cents: -ch.amount_refunded, currency: ch.currency, receipt_url: null,
+        }));
+        // Remboursement partiel : geste commercial, l'acces reste.
+        if (ch.refunded) await withdraw(mac, "Rembourse");
+        break;
+      }
+
+      case "charge.dispute.created": {
+        const dp = event.data.object as Stripe.Dispute;
+        const chId = typeof dp.charge === "string" ? dp.charge : dp.charge.id;
+        const mac = await macForCharge(await stripe.charges.retrieve(chId));
+        if (mac) await withdraw(mac, "Paiement conteste");
+        break;
+      }
     }
+    must(await db.from("stripe_events").insert({ id: event.id, type: event.type }));
   } catch (e) {
     console.error(e);
     return new Response("error", { status: 500 });

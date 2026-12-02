@@ -1,6 +1,6 @@
 # Politique de confidentialité de Canalix
 
-Dernière mise à jour : 2 novembre 2026
+Dernière mise à jour : 1er décembre 2026
 
 Canalix est un lecteur vidéo. Il ne fournit aucune chaîne ni aucun contenu : tu y ajoutes
 tes propres sources (liste M3U ou compte Xtream) obtenues auprès de ton fournisseur.
@@ -25,7 +25,7 @@ Pour gérer l'essai gratuit et l'abonnement, l'app envoie à notre serveur :
 
 | Donnée | Pourquoi |
 |---|---|
-| Une adresse MAC générée par l'app (aléatoire, ce n'est pas l'adresse de ton matériel) | Identifier l'appareil abonné |
+| Un identifiant d'appareil généré par l'app (aléatoire, au format d'une adresse MAC, mais ce n'est jamais l'adresse de ton matériel) | Identifier l'appareil abonné |
 | Une empreinte d'un code secret de l'appareil | Empêcher quelqu'un d'autre d'utiliser ton abonnement |
 | Le système (Windows, Android, iPhone…) | Statistiques et aide technique |
 | Ton forfait, ses dates, l'historique de tes paiements, le code cadeau utilisé | Savoir si l'app doit être débloquée |
@@ -73,13 +73,24 @@ Google Play se résilie dans ton compte Apple ou Google.
 
 Seuls le montant, le forfait et la date des paiements sont gardés jusqu'à 6 ans, sans aucun
 lien avec l'appareil ni avec toi (obligations comptables). Si tu n'as plus accès à l'app,
-écris à support@canalixtv.com avec l'adresse MAC affichée dans Réglages > Abonnement :
+écris à support@canalixtv.com avec l'identifiant d'appareil affiché dans Réglages > Abonnement :
 nous supprimons tes données sous 30 jours.
 
 ## Où sont les données
 
-Notre serveur est hébergé par Supabase (région Canada lorsque disponible).
-Canalix respecte la Loi 25 du Québec et la LPRPDE (Canada).
+Le serveur de licences est hébergé par **Supabase, aux États-Unis (Virginie, AWS us-east-1)**.
+Les renseignements décrits plus haut (identifiant d'appareil aléatoire, forfait, dates,
+historique des paiements) sont donc **communiqués à l'extérieur du Québec et du Canada**.
+Ils sont limités au strict nécessaire, chiffrés pendant le transport (HTTPS) et au repos,
+et ne sont accessibles qu'aux fonctions du serveur et à l'administrateur de Canalix.
+Les paiements sont traités par Apple, Google ou Stripe, qui peuvent aussi conserver des
+données hors du Canada selon leurs propres politiques.
+
+Tes listes, tes mots de passe IPTV et ce que tu regardes ne quittent jamais ton appareil.
+
+Canalix applique la Loi 25 du Québec et la LPRPDE (Canada). Tu peux demander l'accès à tes
+renseignements, leur rectification ou leur suppression (voir plus haut), ou porter plainte
+auprès de la Commission d'accès à l'information du Québec.
 
 ## Contact
 

@@ -55,23 +55,52 @@ export function periodEnd(sub: Stripe.Subscription): string | null {
   return end ? new Date(end * 1000).toISOString() : null;
 }
 
-/** Enregistre l'etat d'un abonnement Stripe dans la table licenses. */
+/** Erreur de base de donnees : on la remonte (Stripe reessaiera). */
+// deno-lint-ignore no-explicit-any
+export function must<T extends { error: any }>(r: T): T {
+  if (r.error) throw r.error;
+  return r;
+}
+
+/** Jours de grace quand un renouvellement par carte echoue. */
+export const GRACE_DAYS = 3;
+
+/** Enregistre l'etat d'un abonnement Stripe dans la table licenses.
+ *  Un abonnement en retard de paiement (past_due) ne garde l'acces que
+ *  jusqu'a la fin de la periode payee + 3 jours. Un acces a vie ou offert
+ *  n'est jamais ecrase par un evenement d'abonnement. */
 export async function saveSubscription(sub: Stripe.Subscription, mac?: string) {
   const device = mac ?? sub.metadata?.mac;
   if (!device) return;
+  const { data: cur } = must(await db.from("licenses").select("*").eq("mac", device).maybeSingle());
+  if (cur) {
+    const curActive = cur.status !== "expired" && (cur.expires_at === null || new Date(cur.expires_at) > new Date());
+    if (curActive && cur.plan === "lifetime") return;
+    // Un achat App Store / Google Play actif n'est pas remplace (le paiement
+    // Stripe est refuse en amont). Un acces offert, lui, est remplace par l'abonnement paye.
+    if (curActive && (cur.source === "apple" || cur.source === "google")) return;
+    if (cur.stripe_subscription_id && cur.stripe_subscription_id !== sub.id) return;
+  }
   const plan = sub.metadata?.plan ?? "monthly";
   const alive = ["active", "trialing", "past_due"].includes(sub.status);
-  await db.from("licenses").upsert({
+  let expires = periodEnd(sub);
+  if (sub.status === "past_due") {
+    const paid = cur?.paid_through ? new Date(cur.paid_through) : new Date();
+    const limit = new Date(paid.getTime() + GRACE_DAYS * 86400000).toISOString();
+    if (!expires || limit < expires) expires = limit;
+  }
+  must(await db.from("licenses").upsert({
     mac: device,
     plan,
     status: alive ? (sub.cancel_at_period_end ? "canceled" : "active") : "expired",
-    expires_at: periodEnd(sub),
+    expires_at: alive ? expires : (expires ?? new Date().toISOString()),
+    paid_through: sub.status === "past_due" ? (cur?.paid_through ?? null) : periodEnd(sub),
     auto_renew: alive && !sub.cancel_at_period_end,
     source: "stripe",
     stripe_customer_id: typeof sub.customer === "string" ? sub.customer : sub.customer?.id,
     stripe_subscription_id: sub.id,
     updated_at: new Date().toISOString(),
-  });
+  }));
 }
 
 /** Forfait correspondant a une duree offerte. */
@@ -85,19 +114,28 @@ export function planForMonths(months: number): string {
  * Une duree s'ajoute a l'acces offert deja en cours. Renvoie une erreur si
  * l'appareil a un abonnement payant qui se renouvelle (a annuler d'abord).
  */
+/** Raison pour laquelle on ne peut pas offrir d'acces (null = possible). */
+export async function grantBlocker(mac: string): Promise<string | null> {
+  const { data: l } = must(await db.from("licenses").select("*").eq("mac", mac).maybeSingle());
+  const active = l && l.status !== "expired" && (l.expires_at === null || new Date(l.expires_at) > new Date());
+  if (active && l.source !== "gift" && l.auto_renew) return "already_subscribed";
+  if (active && l.plan === "lifetime") return "already_lifetime";
+  return null;
+}
+
 export async function grantAccess(mac: string, months: number, note: string | null): Promise<string | null> {
-  const { data: l } = await db.from("licenses").select("*").eq("mac", mac).maybeSingle();
+  const blocked = await grantBlocker(mac);
+  if (blocked) return blocked;
+  const { data: l } = must(await db.from("licenses").select("*").eq("mac", mac).maybeSingle());
   const now = new Date();
   const active = l && l.status !== "expired" && (l.expires_at === null || new Date(l.expires_at) > now);
-  if (active && l.source === "stripe" && l.auto_renew) return "already_subscribed";
-  if (active && l.plan === "lifetime") return "already_lifetime";
   let expires: string | null = null;
   if (months > 0) {
     const base = active && l.expires_at ? new Date(l.expires_at) : now;
     base.setMonth(base.getMonth() + months);
     expires = base.toISOString();
   }
-  await db.from("licenses").upsert({
+  must(await db.from("licenses").upsert({
     mac,
     plan: planForMonths(months),
     status: "active",
@@ -107,6 +145,6 @@ export async function grantAccess(mac: string, months: number, note: string | nu
     stripe_subscription_id: null,
     note,
     updated_at: now.toISOString(),
-  });
+  }));
   return null;
 }

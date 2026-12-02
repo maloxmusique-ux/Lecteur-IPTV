@@ -1,31 +1,47 @@
-// Licence d'un appareil : statut, paiement, annulation, reactivation.
-// Appelee par l'app avec { action, device, secret, platform, plan }.
-import { cors, db, grantAccess, json, PLANS, priceFor, sha256, stripe } from "../_shared/common.ts";
+// Licence d'un appareil : statut, paiement, annulation, codes, achats des
+// boutiques, suppression. Appelee par l'app avec { action, device, secret, ... }.
+//
+// Securite (V2) :
+//  - chaque reponse de statut contient une licence signee (Ed25519) que l'app
+//    verifie : modifier le cache local ne debloque rien ;
+//  - un meme identifiant ne recommence jamais son essai (empreinte gardee) et
+//    une adresse IP ne cree qu'un nombre limite d'essais par jour ;
+//  - les codes cadeaux sont consommes en une seule operation SQL ;
+//  - les achats Apple / Google sont verifies par le serveur.
+import {
+  cors, db, grantAccess, grantBlocker, json, must, PLANS, priceFor, sha256, stripe,
+} from "../_shared/common.ts";
+import { ipHash, licensePublicKey, sha256hex, signLicense } from "../_shared/security.ts";
+import { appleTransaction, googlePurchase, type StoreState } from "../_shared/stores.ts";
+import { applyStore } from "../_shared/entitlements.ts";
 
 const MAC = /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/;
 const TRIAL_DAYS = Number(Deno.env.get("TRIAL_DAYS") ?? "7");
 const APP_NAME = Deno.env.get("APP_NAME") ?? "Canalix";
+/** Nouveaux essais gratuits par adresse IP et par 24 h. */
+const TRIALS_PER_IP = Number(Deno.env.get("TRIALS_PER_IP") ?? "5");
 
 function page(title: string, text: string): Response {
   const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0E1116;color:#fff;
-font-family:system-ui,sans-serif;text-align:center;padding:24px}h1{font-size:28px}p{color:#bbb;font-size:18px}</style>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#F7F8FA;color:#14171C;
+font-family:system-ui,sans-serif;text-align:center;padding:24px}h1{font-size:28px}p{color:#555;font-size:18px}</style>
 </head><body><div><h1>${title}</h1><p>${text}</p></div></body></html>`;
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 }
 
 async function status(mac: string) {
-  const { data: d } = await db.from("devices").select("*").eq("mac", mac).single();
-  const { data: l } = await db.from("licenses").select("*").eq("mac", mac).maybeSingle();
-  const { data: pays } = await db.from("payments").select("*").eq("mac", mac)
-    .order("created_at", { ascending: false }).limit(24);
+  const { data: d } = must(await db.from("devices").select("*").eq("mac", mac).single());
+  const { data: l } = must(await db.from("licenses").select("*").eq("mac", mac).maybeSingle());
+  const { data: pays } = must(await db.from("payments").select("*").eq("mac", mac)
+    .order("created_at", { ascending: false }).limit(24));
   const now = Date.now();
   const paidActive = l && l.status !== "expired" &&
     (l.expires_at === null || new Date(l.expires_at).getTime() > now);
   const inTrial = new Date(d.trial_ends_at).getTime() > now;
-  return {
-    status: paidActive ? "active" : (!l && inTrial ? "trial" : "expired"),
+  const st = paidActive ? "active" : (!l && inTrial ? "trial" : "expired");
+  const body = {
+    status: st,
     trialEndsAt: d.trial_ends_at,
     plan: l?.plan ?? null,
     expiresAt: l?.expires_at ?? null,
@@ -38,38 +54,80 @@ async function status(mac: string) {
       plan: p.plan,
       receiptUrl: p.receipt_url ?? "",
     })),
+    serverTime: new Date(now).toISOString(),
   };
+  // Licence signee : ce que l'app a le droit de croire hors ligne.
+  const token = await signLicense({
+    d: mac,
+    s: st,
+    p: body.plan,
+    e: body.expiresAt,
+    t: body.trialEndsAt,
+    iat: now,
+  });
+  return { ...body, token };
+}
+
+/** Identifiant inconnu : creation, avec un seul essai par identifiant et
+ *  un nombre limite d'essais par adresse IP. */
+async function register(req: Request, mac: string, hash: string, platform: string) {
+  const idHash = await sha256hex(`canalix-device:${mac}`);
+  const { data: seen } = must(await db.from("trial_history").select("trial_ends_at").eq("id_hash", idHash).maybeSingle());
+  let trialEnds: string;
+  if (seen) {
+    trialEnds = seen.trial_ends_at; // essai deja utilise : pas de nouvel essai
+  } else {
+    const ip = await ipHash(req);
+    const since = new Date(Date.now() - 86400000).toISOString();
+    const { count } = must(await db.from("device_creations").select("id", { count: "exact", head: true })
+      .eq("ip_hash", ip).gte("created_at", since));
+    trialEnds = (count ?? 0) >= TRIALS_PER_IP
+      ? new Date().toISOString()
+      : new Date(Date.now() + TRIAL_DAYS * 86400000).toISOString();
+    must(await db.from("device_creations").insert({ ip_hash: ip }));
+    // Les traces d'adresse IP ne sont gardees que 48 h.
+    await db.from("device_creations").delete().lt("created_at", new Date(Date.now() - 2 * 86400000).toISOString());
+    must(await db.from("trial_history").insert({ id_hash: idHash, trial_ends_at: trialEnds }));
+  }
+  const { error } = await db.from("devices").insert({
+    mac, secret_hash: hash, platform, trial_ends_at: trialEnds,
+  });
+  if (error) {
+    // Creation simultanee : on relit et on verifie le secret.
+    const { data: again } = must(await db.from("devices").select("secret_hash").eq("mac", mac).maybeSingle());
+    if (!again || again.secret_hash !== hash) return false;
+  }
+  return true;
 }
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
 
-  // Pages affichees apres le paiement Stripe.
   if (req.method === "GET") {
     const u = new URL(req.url);
+    // Cle publique de verification des licences (a inscrire dans l'app).
+    if (u.searchParams.has("pubkey")) return json({ ed25519: await licensePublicKey() });
+    // Pages affichees apres le paiement Stripe.
     if (u.searchParams.has("done")) {
-      return page("Paiement réussi ✓", `Merci ! Retourne dans ${APP_NAME} : ton appareil se débloque tout seul.`);
+      return page("Paiement reçu", `Merci ! Retourne dans ${APP_NAME} : ton appareil se débloque dès que le paiement est confirmé.`);
     }
     return page("Paiement annulé", `Aucun montant n'a été prélevé. Tu peux retourner dans ${APP_NAME}.`);
   }
 
   try {
-    const { action, device, secret, platform, plan, code: rawCode } = await req.json();
+    const body = await req.json().catch(() => ({}));
+    const { action, device, secret, platform, plan, code: rawCode } = body;
     const mac = String(device ?? "").toUpperCase();
-    if (!MAC.test(mac) || typeof secret !== "string" || secret.length < 16) {
+    if (!MAC.test(mac) || typeof secret !== "string" || secret.length < 16 || secret.length > 200) {
       return json({ error: "invalid device" }, 400);
     }
 
     // Appareil : creation au premier appel, puis verification du secret.
     const hash = await sha256(secret);
-    const { data: existing } = await db.from("devices").select("secret_hash").eq("mac", mac).maybeSingle();
+    const { data: existing } = must(await db.from("devices").select("secret_hash").eq("mac", mac).maybeSingle());
     if (!existing) {
-      await db.from("devices").insert({
-        mac,
-        secret_hash: hash,
-        platform: String(platform ?? ""),
-        trial_ends_at: new Date(Date.now() + TRIAL_DAYS * 86400000).toISOString(),
-      });
+      if (action === "delete") return json({ deleted: true });
+      if (!(await register(req, mac, hash, String(platform ?? "").slice(0, 40)))) return json({ error: "forbidden" }, 403);
     } else if (existing.secret_hash !== hash) {
       return json({ error: "forbidden" }, 403);
     } else {
@@ -84,6 +142,15 @@ Deno.serve(async (req) => {
         const p = String(plan ?? "");
         const price = priceFor(p);
         if (!PLANS[p] || !price) return json({ error: "unknown plan" }, 400);
+        const { data: l } = must(await db.from("licenses").select("plan, status, expires_at, source, auto_renew").eq("mac", mac).maybeSingle());
+        if (l && l.plan === "lifetime" && l.status !== "expired" && l.expires_at === null) {
+          return json({ error: "already_lifetime" }, 400);
+        }
+        // Abonnement App Store / Google Play en cours : pas de double paiement.
+        if (l && l.status !== "expired" && l.expires_at && new Date(l.expires_at).getTime() > Date.now() &&
+          (l.source === "apple" || l.source === "google") && l.auto_renew) {
+          return json({ error: "already_subscribed" }, 400);
+        }
         const recurring = PLANS[p].months > 0;
         const base = new URL(req.url);
         base.search = "";
@@ -104,59 +171,83 @@ Deno.serve(async (req) => {
         return json({ url: session.url });
       }
 
+      case "store": {
+        // Achat App Store / Google Play a verifier.
+        const store = String(body.store ?? "");
+        let state: StoreState;
+        try {
+          if (store === "apple") {
+            state = await appleTransaction(String(body.data ?? ""));
+          } else if (store === "google") {
+            state = await googlePurchase(String(body.product ?? ""), String(body.data ?? ""));
+          } else {
+            return json({ error: "unknown store" }, 400);
+          }
+        } catch (e) {
+          const m = e instanceof Error ? e.message : "invalid";
+          if (m === "store_not_configured") return json({ error: m }, 503);
+          console.warn("store verify failed", m);
+          return json({ error: "invalid_purchase" }, 400);
+        }
+        const err = await applyStore(mac, state);
+        if (err) return json({ error: err }, 409);
+        return json(await status(mac));
+      }
+
       case "delete": {
-        // Bouton « Supprimer mes donnees » : on arrete tout paiement Stripe
-        // en cours, on archive les montants payes sans lien avec l'appareil
-        // (comptabilite), puis on efface l'appareil, sa licence, ses
-        // paiements et ses codes utilises (suppression en cascade).
-        const { data: l } = await db.from("licenses").select("*").eq("mac", mac).maybeSingle();
+        // « Supprimer mes donnees » : arret de tout paiement Stripe, montants
+        // archives sans lien avec l'appareil (comptabilite), puis effacement
+        // de l'appareil, de sa licence, de ses paiements et de ses codes.
+        // Seule une empreinte de l'identifiant reste (trial_history), pour
+        // qu'il ne recommence pas un essai gratuit.
+        const { data: l } = must(await db.from("licenses").select("*").eq("mac", mac).maybeSingle());
         if (l?.stripe_subscription_id) {
           try { await stripe.subscriptions.cancel(l.stripe_subscription_id); } catch (_) { /* deja annule */ }
         }
         if (l?.stripe_customer_id) {
           try { await stripe.customers.del(l.stripe_customer_id); } catch (_) { /* deja supprime */ }
         }
-        const { data: pays } = await db.from("payments")
-          .select("id, plan, amount_cents, currency, created_at").eq("mac", mac);
+        const { data: pays } = must(await db.from("payments")
+          .select("id, plan, amount_cents, currency, created_at").eq("mac", mac));
         if (pays && pays.length) {
-          const { error } = await db.from("payments_archive").upsert(pays.map((p) => ({
+          must(await db.from("payments_archive").upsert(pays.map((p) => ({
             id: p.id, plan: p.plan, amount_cents: p.amount_cents, currency: p.currency, paid_at: p.created_at,
-          })));
-          if (error) throw error;
+          }))));
         }
-        const { error: delErr } = await db.from("devices").delete().eq("mac", mac);
-        if (delErr) throw delErr;
+        must(await db.from("devices").delete().eq("mac", mac));
         return json({ deleted: true });
       }
 
       case "cancel":
       case "resume": {
-        const { data: l } = await db.from("licenses").select("*").eq("mac", mac).maybeSingle();
+        const { data: l } = must(await db.from("licenses").select("*").eq("mac", mac).maybeSingle());
         if (!l?.stripe_subscription_id) return json({ error: "no subscription" }, 400);
-        const sub = await stripe.subscriptions.update(l.stripe_subscription_id, {
+        await stripe.subscriptions.update(l.stripe_subscription_id, {
           cancel_at_period_end: action === "cancel",
         });
-        await db.from("licenses").update({
+        must(await db.from("licenses").update({
           auto_renew: action === "resume",
           status: action === "cancel" ? "canceled" : "active",
           updated_at: new Date().toISOString(),
-        }).eq("mac", mac);
-        void sub;
+        }).eq("mac", mac));
         return json(await status(mac));
       }
 
       case "redeem": {
         // Code cadeau : "CANALIX-ABCD-EFGH" (tirets et espaces ignores).
-        const code = String(rawCode ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-        const { data: c } = await db.from("promo_codes").select("*").eq("code", code).maybeSingle();
-        if (!c || c.disabled) return json({ error: "invalid_code" }, 400);
-        const { data: used } = await db.from("redemptions").select("id").eq("code", code).eq("mac", mac).maybeSingle();
-        if (used) return json({ error: "already_redeemed" }, 400);
-        if (c.uses >= c.max_uses) return json({ error: "used" }, 400);
-        const err = await grantAccess(mac, c.months, c.note ? `Code ${code} (${c.note})` : `Code ${code}`);
+        const code = String(rawCode ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 40);
+        const blocked = await grantBlocker(mac);
+        if (blocked) return json({ error: blocked }, 400);
+        const { data: months, error } = await db.rpc("redeem_code", { p_code: code, p_mac: mac });
+        if (error) {
+          const m = String(error.message ?? "");
+          for (const k of ["invalid_code", "already_redeemed", "used"]) {
+            if (m.includes(k)) return json({ error: k }, 400);
+          }
+          throw error;
+        }
+        const err = await grantAccess(mac, Number(months), `Code ${code}`);
         if (err) return json({ error: err }, 400);
-        await db.from("redemptions").insert({ code, mac });
-        await db.from("promo_codes").update({ uses: c.uses + 1 }).eq("code", code);
         return json(await status(mac));
       }
 
