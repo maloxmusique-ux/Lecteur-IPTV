@@ -136,6 +136,20 @@ void main() {
     l.dispose();
   });
 
+  test('V3.2 appareil suspendu : etat signe expire + message ; le champ seul ne change rien', () async {
+    final l = await start(
+        server((_) async => {'token': await key.sign(payload(s: 'expired', e: now() + 30 * day)), 'suspended': true}),
+        [key.pub]);
+    expect(l.canPlay, isFalse);
+    expect(l.info.suspended, isTrue);
+    l.dispose();
+    final l2 = await start(
+        server((_) async => {'token': await key.sign(payload(e: now() + 30 * day)), 'suspended': true}), [key.pub]);
+    expect(l2.canPlay, isTrue);
+    expect(l2.info.suspended, isFalse);
+    l2.dispose();
+  });
+
   test('licence signee mais expiree : refusee', () async {
     final l = await start(
         server((_) async => {'token': await key.sign(payload(e: now() - day))}), [key.pub]);

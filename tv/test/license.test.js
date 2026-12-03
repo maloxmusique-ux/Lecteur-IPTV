@@ -95,6 +95,20 @@ test('licence valide : active', async () => {
   assert.strictEqual(L.canPlay(), true);
 });
 
+test('V3.2 tele suspendue : etat signe expire, message suspendu, aucun acces', async () => {
+  const L = load({ device: id }, async () => ok({ token: sign(key, payload({ s: 'expired' })), suspended: true }), cfg);
+  await L.refresh();
+  assert.strictEqual(L.canPlay(), false);
+  assert.strictEqual(L.info().suspended, true);
+});
+
+test('V3.2 champ « suspended » non signe ne donne jamais d\'acces ni n\'en retire', async () => {
+  const L = load({ device: id }, async () => ok({ token: sign(key, payload()), suspended: true }), cfg);
+  await L.refresh();
+  assert.strictEqual(L.canPlay(), true);
+  assert.strictEqual(L.info().suspended, false);
+});
+
 test('reponse sans signature : refusee', async () => {
   const L = load({ device: id, first_run: t - 30 * DAY }, async () => ok({ status: 'active', plan: 'lifetime' }), cfg);
   await L.refresh();

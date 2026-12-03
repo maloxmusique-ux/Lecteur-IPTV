@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'dart:io';
 
 import 'license_keys.dart';
@@ -37,9 +38,11 @@ class Brand {
       defaultValue: 'sb_publishable_UranNxbB2tu9056H1dpACg_EQ33pwju');
 
   /// Mode test (essai et paiements simules, aucun serveur). Seulement avec
-  /// --dart-define=CANALIX_TEST_MODE=true : une version normale n'y entre
-  /// jamais, meme si une autre valeur est vide ou fausse.
-  static const testMode = bool.fromEnvironment('CANALIX_TEST_MODE');
+  /// --dart-define=CANALIX_TEST_MODE=true ET hors compilation « release » :
+  /// une version de production (release) n'y entre jamais, meme si la
+  /// variable est donnee par erreur. Essai personnel sur appareil :
+  /// flutter run --profile --dart-define=CANALIX_TEST_MODE=true
+  static const testMode = bool.fromEnvironment('CANALIX_TEST_MODE') && !kReleaseMode;
 
   /// Cles publiques des licences : celles de license_keys.dart, ou
   /// --dart-define=LICENSE_PUBKEYS=cle1,cle2 pour une compilation donnee.
