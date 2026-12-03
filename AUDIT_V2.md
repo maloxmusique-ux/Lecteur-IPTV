@@ -1,5 +1,8 @@
 # Audit Canalix V2
 
+> Document de la V2, remplacé par la V3 (voir AUDIT_V3.md et les fichiers *_V3.md). Certaines affirmations ci-dessous étaient fausses tant que la clé publique manquait.
+
+
 Date : 2 décembre 2026. Dépôt : `maloxmusique-ux/Lecteur-IPTV` (commit de départ `5b32e22`).
 
 Méthode : lecture du code (app Flutter, application télé, fonctions Supabase, migrations,

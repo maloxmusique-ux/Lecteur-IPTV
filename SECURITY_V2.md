@@ -1,5 +1,8 @@
 # Sécurité Canalix V2
 
+> Document de la V2, remplacé par la V3 (voir AUDIT_V3.md et les fichiers *_V3.md). Certaines affirmations ci-dessous étaient fausses tant que la clé publique manquait.
+
+
 ## Vue d'ensemble
 
 ```

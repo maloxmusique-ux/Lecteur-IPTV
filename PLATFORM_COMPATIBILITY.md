@@ -1,5 +1,8 @@
 # Compatibilité par plateforme
 
+> Document de la V2, remplacé par la V3 (voir AUDIT_V3.md et les fichiers *_V3.md). Certaines affirmations ci-dessous étaient fausses tant que la clé publique manquait.
+
+
 « Compilé » = la CI produit le fichier. « Vérifié sur appareil » = quelqu'un l'a essayé sur
 un vrai appareil. Pendant la V2, rien n'a été vérifié sur appareil.
 

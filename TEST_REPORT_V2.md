@@ -1,5 +1,8 @@
 # Rapport de tests V2
 
+> Document de la V2, remplacé par la V3 (voir AUDIT_V3.md et les fichiers *_V3.md). Certaines affirmations ci-dessous étaient fausses tant que la clé publique manquait.
+
+
 Date : 2 décembre 2026. Tous ces tests ont été lancés dans l'environnement de développement
 (Linux) et, pour les parties marquées, dans GitHub Actions. **Aucun test n'a été fait sur un
 appareil réel** (iPhone, Android, télé, Mac, Windows) pendant la V2.
