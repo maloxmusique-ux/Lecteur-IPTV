@@ -116,13 +116,18 @@ td code{font-size:13px}
       <div class="stat"><b id="s-total">–</b><span>Revenus au total</span></div>
       <div class="stat"><b id="s-life">–</b><span>Dont achats à vie</span></div>
       <div class="stat"><b id="s-refunds">–</b><span>Remboursé</span></div>
+      <div class="stat"><b id="s-devicesActive30d">–</b><span>Appareils actifs (30 j)</span></div>
+      <div class="stat"><b id="s-codesUsed">–</b><span>Codes utilisés</span></div>
+      <div class="stat"><b id="s-disputes">–</b><span>Contestations</span></div>
+      <div class="stat"><b id="s-trialsRefused30d">–</b><span>Essais refusés (30 j)</span></div>
     </div>
+    <p class="muted" id="s-revplat" style="margin:-6px 0 6px"></p>
     <p class="muted" id="s-platforms" style="margin:-6px 0 18px"></p>
     <p class="muted" style="margin:-10px 0 18px;font-size:13px">Revenus Stripe enregistrés par le serveur (avant frais et taxes). Les ventes App Store et Google Play sont dans App Store Connect et la Play Console.</p>
 
     <div class="grid2">
       <div class="card">
-        <h2>🎁 Créer des codes cadeaux</h2>
+        <h2>Créer des codes cadeaux</h2>
         <p class="hint">Donne le code à la personne : elle l'entre dans l'app avec « J'ai un code ».</p>
         <label>Durée offerte</label>
         <div class="seg" id="c-months">
@@ -144,7 +149,7 @@ td code{font-size:13px}
       </div>
 
       <div class="card">
-        <h2>📺 Activer un appareil</h2>
+        <h2>Activer un appareil</h2>
         <p class="hint">Demande à la personne l'identifiant d'appareil affiché dans l'app (Réglages &gt; Abonnement). L'appareil se débloque en quelques secondes.</p>
         <label>Identifiant d'appareil</label>
         <input id="g-mac" placeholder="XX:XX:XX:XX:XX:XX" maxlength="17" style="font-family:ui-monospace,monospace;font-size:17px;letter-spacing:1px">
@@ -173,6 +178,7 @@ td code{font-size:13px}
         <thead><tr><th>Appareil</th><th>Système</th><th>Installé</th><th>État</th><th>Forfait</th><th>Jusqu'au</th><th>Payé</th><th>Note</th><th></th></tr></thead>
         <tbody id="d-list"></tbody>
       </table></div>
+      <div class="row pager" id="d-pager" style="align-items:center;gap:10px;margin-top:8px"></div>
     </div>
 
     <div class="card hidden" id="h-card">
@@ -186,6 +192,7 @@ td code{font-size:13px}
         <thead><tr><th>Date</th><th>Appareil</th><th>Forfait</th><th>Montant</th></tr></thead>
         <tbody id="p-list"></tbody>
       </table></div>
+      <div class="row pager" id="p-pager" style="align-items:center;gap:10px;margin-top:8px"></div>
     </div>
 
     <div class="card">
@@ -203,6 +210,7 @@ td code{font-size:13px}
         <thead><tr><th>Date</th><th>Action</th><th>Cible</th><th>Détail</th></tr></thead>
         <tbody id="a-list"></tbody>
       </table></div>
+      <div class="row pager" id="a-pager" style="align-items:center;gap:10px;margin-top:8px"></div>
     </div>
   </section>
 </main>
@@ -265,12 +273,17 @@ function demo(action, b) {
     case "login": return { token: "demo" };
     case "payments": return { payments: [] };
     case "logout": return { ok: true };
+    case "transfer": return { ok: true };
     case "audit": return { entries: [] };
     case "codeUses": return { uses: [] };
-    case "history": return { device: D.devices.find((d) => d.mac === b.mac), license: null, payments: [], codes: [], store: [], actions: [] };
+    case "history": {
+      const d = D.devices.find((x) => x.mac === b.mac);
+      const license = d && d.status ? { source: d.source, plan: d.plan, status: d.status, expires_at: d.expires_at, auto_renew: d.auto_renew } : null;
+      return { device: d, license, payments: [], codes: [], store: [], actions: [] };
+    }
     case "stats": {
       const act = D.devices.filter((d) => d.status === "active");
-      return { devices: D.devices.length, trials: 1, active: act.length, paying: act.filter((d) => d.source === "stripe").length, gifted: act.filter((d) => d.source === "gift").length, lifetime: 0, expired: 0, platforms: { windows: 1, android: 1 }, revenueMonth: 1999, revenueYear: 1999, revenueTotal: 1999, revenueLifetime: 0, refunds: 0 };
+      return { devices: D.devices.length, trials: 1, active: act.length, paying: act.filter((d) => d.source === "stripe").length, gifted: act.filter((d) => d.source === "gift").length, lifetime: 0, expired: 0, platforms: { windows: 1, android: 1 }, revenueMonth: 1999, revenueYear: 1999, revenueTotal: 1999, revenueLifetime: 0, refunds: 0, devicesActive30d: 2, codesUsed: 1, disputes: 0, trialsRefused30d: 0, revenueByPlatform: { android: 1999 } };
     }
     case "createCodes": {
       const out = [];
@@ -324,7 +337,8 @@ async function login(demoMode) {
 async function refresh() {
   try {
     const s = await api("stats");
-    for (const k of ["devices", "trials", "active", "paying", "lifetime", "gifted", "expired"]) $("s-" + k).textContent = s[k] ?? 0;
+    for (const k of ["devices", "trials", "active", "paying", "lifetime", "gifted", "expired", "devicesActive30d", "codesUsed", "disputes", "trialsRefused30d"]) $("s-" + k).textContent = s[k] ?? 0;
+    $("s-revplat").textContent = "Revenus Stripe par système : " + (Object.entries(s.revenueByPlatform || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${money(v)}`).join(" · ") || "aucun");
     $("s-month").textContent = money(s.revenueMonth);
     $("s-year").textContent = money(s.revenueYear ?? 0);
     $("s-total").textContent = money(s.revenueTotal);
@@ -349,8 +363,21 @@ function stateTag(d) {
 }
 const PLAN = { monthly: "Mensuel", quarterly: "3 mois", semiannual: "6 mois", yearly: "Annuel", lifetime: "À vie" };
 
+// Pagination reelle (le serveur renvoie une page et le total).
+const PAGE = { devices: 0, payments: 0, audit: 0 };
+function pager(id, kind, total, size, reload) {
+  const pages = Math.max(1, Math.ceil(total / size));
+  const p = PAGE[kind];
+  $(id).innerHTML = `<button class="ghost small" ${p <= 0 ? "disabled" : ""} data-page="${kind}:-1">Précédent</button>
+    <span class="muted">Page ${p + 1} sur ${pages} (${total})</span>
+    <button class="ghost small" ${p + 1 >= pages ? "disabled" : ""} data-page="${kind}:1">Suivant</button>`;
+  PAGER_RELOAD[kind] = reload;
+}
+const PAGER_RELOAD = {};
+
 async function loadDevices() {
-  const { devices } = await api("devices", { search: $("d-search").value, filter: $("d-filter").value });
+  const { devices, total = devices.length, size = 50 } = await api("devices", { search: $("d-search").value, filter: $("d-filter").value, page: PAGE.devices });
+  pager("d-pager", "devices", total, size, loadDevices);
   $("d-list").innerHTML = devices.length ? devices.map((d) => `<tr>
     <td><code>${esc(d.mac)}</code></td><td>${esc(d.platform)}</td><td>${day(d.installed_at)}</td>
     <td>${stateTag(d)}</td><td>${esc(d.source === "gift" ? "Offert" : PLAN[d.plan] || "")}</td>
@@ -371,17 +398,19 @@ async function loadCodes() {
 }
 
 const SRC = { stripe: "Stripe", apple: "App Store", google: "Google Play", gift: "Offert" };
-const ACT = { login: "Connexion", logout: "Déconnexion de toutes les sessions", createCodes: "Codes créés", disableCode: "Code désactivé", grant: "Accès offert", revoke: "Accès retiré", setExpiry: "Date changée" };
+const ACT = { transfer: "Licence transférée", login: "Connexion", logout: "Déconnexion de toutes les sessions", createCodes: "Codes créés", disableCode: "Code désactivé", grant: "Accès offert", revoke: "Accès retiré", setExpiry: "Date changée" };
 
 async function loadPayments() {
-  const { payments } = await api("payments");
-  $("p-list").innerHTML = payments.length ? payments.slice(0, 30).map((p) => `<tr>
+  const { payments, total = payments.length, size = 50 } = await api("payments", { page: PAGE.payments });
+  pager("p-pager", "payments", total, size, loadPayments);
+  $("p-list").innerHTML = payments.length ? payments.map((p) => `<tr>
     <td>${day(p.created_at)}</td><td><code>${esc(p.mac)}</code></td><td>${esc(p.plan === "refund" ? "Remboursement" : PLAN[p.plan] || p.plan || "")}</td>
     <td style="${p.amount_cents < 0 ? "color:var(--bad)" : ""}">${money(p.amount_cents)}</td></tr>`).join("") : '<tr><td colspan="4" class="muted">Aucun paiement.</td></tr>';
 }
 
 async function loadAudit() {
-  const { entries } = await api("audit");
+  const { entries, total = entries.length, size = 50 } = await api("audit", { page: PAGE.audit });
+  pager("a-pager", "audit", total, size, loadAudit);
   $("a-list").innerHTML = entries.length ? entries.map((a) => `<tr>
     <td>${new Date(a.created_at).toLocaleString("fr-CA")}</td><td>${esc(ACT[a.action] || a.action)}</td>
     <td><code>${esc(a.target)}</code></td><td class="muted">${esc(a.detail && Object.keys(a.detail).length ? JSON.stringify(a.detail) : "")}</td></tr>`).join("") : '<tr><td colspan="4" class="muted">Rien pour l\'instant.</td></tr>';
@@ -394,6 +423,7 @@ async function showHistory(mac) {
   const rows = [];
   if (h.device) rows.push(`<p>Système : ${esc(h.device.platform)} · installé le ${day(h.device.created_at)} · vu le ${day(h.device.last_seen_at)} · essai jusqu'au ${day(h.device.trial_ends_at)}</p>`);
   if (l) rows.push(`<p>Licence : ${esc(SRC[l.source] || l.source)} · ${esc(PLAN[l.plan] || l.plan)} · ${esc(l.status)} · ${l.expires_at ? "jusqu'au " + day(l.expires_at) : "sans date de fin"}${l.auto_renew ? " · se renouvelle" : ""}${l.note ? " · " + esc(l.note) : ""}</p>`);
+  if (l && (l.source === "gift" || l.source === "stripe")) rows.push(`<div class="row"><div><label>Transférer la licence vers un nouvel appareil (client qui change d'appareil)</label><input id="h-to" placeholder="XX:XX:XX:XX:XX:XX" maxlength="17" style="font-family:ui-monospace,monospace"></div><div style="flex:0"><button class="small" data-transfer="${esc(mac)}">Transférer</button></div></div>`);
   if (l && l.source === "gift") rows.push(`<div class="row"><div><label>Nouvelle date de fin</label><input type="date" id="h-date"></div><div style="flex:0"><button class="small" data-setdate="${esc(mac)}">Changer</button></div></div>`);
   rows.push(`<h3 style="font-size:15px;margin:16px 0 6px">Paiements</h3>` + (h.payments.length ? h.payments.map((p) => `<div>${day(p.created_at)} · ${esc(PLAN[p.plan] || p.plan || "")} · ${money(p.amount_cents)}</div>`).join("") : '<div class="muted">Aucun</div>'));
   rows.push(`<h3 style="font-size:15px;margin:16px 0 6px">Codes utilisés</h3>` + (h.codes.length ? h.codes.map((c) => `<div><code>${esc(c.code)}</code> · ${day(c.created_at)}</div>`).join("") : '<div class="muted">Aucun</div>'));
@@ -461,6 +491,15 @@ document.addEventListener("click", async (e) => {
     if (!confirm(paid ? `Retirer l'accès de ${t.dataset.revoke} et arrêter son abonnement Stripe tout de suite ? Aucun remboursement n'est fait automatiquement (à faire dans Stripe si voulu).` : `Retirer l'accès offert à ${t.dataset.revoke} ?`)) return;
     try { await api("revoke", { mac: t.dataset.revoke }); } catch (e) { alert(e.message); }
     refresh();
+  } else if (t.dataset.page) {
+    const [kind, dir] = t.dataset.page.split(":");
+    PAGE[kind] = Math.max(0, PAGE[kind] + Number(dir));
+    PAGER_RELOAD[kind]?.();
+  } else if (t.dataset.transfer) {
+    const to = $("h-to").value.trim().toUpperCase();
+    if (!/^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/.test(to)) return alert("Identifiant du nouvel appareil invalide.");
+    if (!confirm(`Transférer la licence de ${t.dataset.transfer} vers ${to} ? L'ancien appareil perdra l'accès.`)) return;
+    try { await api("transfer", { from: t.dataset.transfer, to }); await showHistory(to); refresh(); } catch (e) { alert(e.message); }
   } else if (t.dataset.hist) {
     try { await showHistory(t.dataset.hist); } catch (e) { alert(e.message); }
   } else if (t.dataset.setdate) {
@@ -476,10 +515,10 @@ document.addEventListener("click", async (e) => {
 });
 
 let searchTimer;
-$("d-filter").addEventListener("change", loadDevices);
+$("d-filter").addEventListener("change", () => { PAGE.devices = 0; loadDevices(); });
 $("h-close").onclick = () => $("h-card").classList.add("hidden");
 $("f-otp").addEventListener("keydown", (e) => { if (e.key === "Enter") login(false); });
-$("d-search").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadDevices, 300); });
+$("d-search").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { PAGE.devices = 0; loadDevices(); }, 300); });
 
 $("f-url").value = store.get("cx_url") || "https://buiiywtufkkcmsxtwxwa.supabase.co";
 $("f-key").value = store.get("cx_key") || "sb_publishable_UranNxbB2tu9056H1dpACg_EQ33pwju";

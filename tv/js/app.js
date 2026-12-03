@@ -21,7 +21,7 @@
 
   // ----------------------------------------------------------- Ecrans
   function show(id) {
-    ['legal', 'setup', 'home', 'settings', 'paywall', 'homerec', 'recs', 'recdlg'].forEach(function (s) {
+    ['legal', 'setup', 'home', 'settings', 'paywall', 'homerec', 'recs', 'recdlg', 'search', 'countries', 'diag'].forEach(function (s) {
       $(s).classList.toggle('hidden', s !== id);
     });
     S.screen = id;
@@ -123,7 +123,10 @@
     });
   }
 
-  function groupsList() { return S.catalog ? S.catalog.groups[S.section] : []; }
+  // Categories des pays favoris en premier (meme regle que l'app).
+  function groupsList() {
+    return S.catalog ? TvDiag.sortGroups(S.catalog.groups[S.section] || [], Store.get('favCountries', [])) : [];
+  }
 
   function renderGroups() {
     var gs = groupsList(), box = $('groups');
@@ -183,6 +186,9 @@
   /** 1er OK : apercu. 2e OK sur la meme chaine : plein ecran. */
   function openItem(c) {
     if (!License.canPlay()) return openPaywall();
+    c.live = S.section === 'live';
+    // Apres un arret des tentatives : OK sur la meme chaine reessaie.
+    if (S.playing && S.playing.id === c.id && Player.gaveUp()) { Player.retryNow(); return; }
     if (S.section === 'movie') { S.playing = c; Player.play(c, null); osd(); return; }
     if (S.playing && S.playing.id === c.id) { Player.fullscreen(true); osd(); return; }
     S.playing = c;
@@ -220,9 +226,11 @@
   }
   function hideOsd() { $('osd').classList.add('hidden'); }
 
-  Player.on('state', function (s) {
-    if (s === 'reconnecting') toast(t('player.reconnecting'), 1500);
-    if (s === 'failed') toast(t('player.failed'), 4000);
+  // Messages selon la cause (acces refuse, chaine retiree, reseau, DRM...).
+  Player.on('state', function (s, err) {
+    var kind = (err && err.kind) || 'unknown';
+    if (s === 'reconnecting') toast(t('err.' + kind), 2500);
+    if (s === 'failed') toast(t('err.' + kind) + ' ' + (kind === 'drm' ? '' : t('err.stopped')), 6000);
   });
 
   function homeKey(code) {
@@ -234,6 +242,7 @@
         hideOsd();
       } else if (code === Keys.UP || Keys.is(code, Keys.CH_UP)) { if (S.section === 'live') zap(-1); }
       else if (code === Keys.DOWN || Keys.is(code, Keys.CH_DOWN)) { if (S.section === 'live') zap(1); }
+      else if (code === Keys.ENTER && Player.gaveUp()) Player.retryNow();
       else if (code === Keys.ENTER || Keys.is(code, Keys.INFO)) osd();
       else if (Keys.is(code, Keys.PLAY_PAUSE)) Player.pauseToggle();
       else if (Keys.is(code, Keys.RECORD) && S.section === 'live') openRecord(S.playing);
@@ -247,12 +256,13 @@
 
     var gs = groupsList();
     if (S.zone === 'tabs') {
-      var tabs = ['live', 'movie', 'settings'], ti = tabs.indexOf(S.tabFocus);
+      var tabs = ['live', 'movie', 'search', 'settings'], ti = tabs.indexOf(S.tabFocus);
       if (code === Keys.LEFT) S.tabFocus = tabs[Math.max(0, ti - 1)];
       else if (code === Keys.RIGHT) S.tabFocus = tabs[Math.min(tabs.length - 1, ti + 1)];
       else if (code === Keys.DOWN || Keys.is(code, Keys.BACK)) S.zone = 'items';
       else if (code === Keys.ENTER) {
         if (S.tabFocus === 'settings') { openSettings(); return; }
+        if (S.tabFocus === 'search') { openSearch(); return; }
         if (S.tabFocus !== S.section) {
           S.section = S.tabFocus; S.group = -1; S.groupFocus = 0; S.item = 0;
           renderGroups(); filter();
@@ -286,6 +296,8 @@
       { k: 'source', title: t('set.source'), sub: S.source ? (S.source.server || S.source.url) : '' },
       { k: 'sub', title: t('set.sub'), sub: subText(info) },
       { k: 'lang', title: t('set.lang'), sub: LANG === 'fr' ? 'Français' : 'English' },
+      { k: 'countries', title: t('set.countries'), sub: (Store.get('favCountries', []).join(', ')) },
+      { k: 'diag', title: t('set.diag'), sub: t('set.diagSub') },
       { k: 'recs', title: t('recs.title'), sub: Home.paired() ? t('home.linked', [Home.get().name]) : t('home.notLinked') },
       { k: 'homerec', title: t('home.title'), sub: Home.paired() ? t('home.linked', [Home.get().name]) : t('home.why') },
       { k: 'reload', title: t('set.reload'), sub: t('set.reloadSub') },
@@ -320,6 +332,8 @@
     else if (k === 'sub') openPaywall();
     else if (k === 'lang') { LANG = LANG === 'fr' ? 'en' : 'fr'; Store.set('lang', LANG); applyI18n(); openSettings(); }
     else if (k === 'reload') location.reload();
+    else if (k === 'countries') openCountries();
+    else if (k === 'diag') openDiag();
     else if (k === 'homerec') openHomeRec();
     else if (k === 'recs') Home.paired() ? openRecs() : openHomeRec();
     else if (k === 'help') toast(cfg.pages + '/aide.html', 6000);
@@ -334,6 +348,96 @@
     if (S.playing && (!cur || cur.id !== S.playing.id)) Player.play(S.playing, previewRect());
     else Player.restore();
     renderTabs(); renderItems();
+  }
+
+  // ----------------------------------------------------------- Recherche
+  var searchTimer = null;
+  function openSearch() {
+    Player.suspend();
+    show('search');
+    runSearch();
+    setTimeout(function () { SpatialNav.focus($('search-input')); }, 0);
+  }
+  function runSearch() {
+    var q = $('search-input').value, res = TvDiag.search(S.catalog, q, 60);
+    $('search-info').textContent = q.trim().length < 2 ? t('search.hint') : res.length ? t('search.count', [res.length]) : t('search.none');
+    menu($('search-list'), res.map(function (r) {
+      return { k: r.item.id, title: r.item.name, sub: t(r.section === 'live' ? 'search.live' : 'search.movie') + (r.item.group ? ' · ' + r.item.group : ''),
+        run: function () { playFromSearch(r); } };
+    }));
+  }
+  $('search-input').addEventListener('input', function () { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 250); });
+  function playFromSearch(r) {
+    S.section = r.section; S.group = -1; S.groupFocus = 0;
+    var list = S.catalog[r.section];
+    S.items = list;
+    S.item = Math.max(0, list.indexOf(r.item));
+    S.zone = 'items';
+    show('home');
+    renderTabs(); renderGroups(); filter();
+    S.item = Math.max(0, S.items.indexOf(r.item));
+    renderItems();
+    openItem(r.item);
+  }
+
+  // ----------------------------------------------------------- Pays favoris
+  function openCountries(focusCode) {
+    var favs = Store.get('favCountries', []);
+    var all = TvDiag.countries(S.catalog ? (S.catalog.groups.live || []).concat(S.catalog.groups.movie || []) : []);
+    all.sort(function (a, b) { return (favs.indexOf(b[0]) >= 0) - (favs.indexOf(a[0]) >= 0); });
+    var box = $('countries-list');
+    if (!all.length) { box.innerHTML = '<p class="muted">' + esc(t('countries.none')) + '</p>'; show('countries'); return; }
+    menu(box, all.map(function (c) {
+      var on = favs.indexOf(c[0]) >= 0;
+      return { k: c[0], title: c[0], sub: (on ? t('countries.fav') + ' · ' : '') + t('countries.count', [c[1]]), cls: on ? 'fav' : '',
+        run: function () {
+          var f = Store.get('favCountries', []), i = f.indexOf(c[0]);
+          if (i >= 0) f.splice(i, 1); else f.push(c[0]);
+          Store.set('favCountries', f);
+          S.group = -1; S.groupFocus = 0; // l'ordre des categories change
+          openCountries(c[0]);
+        } };
+    }));
+    show('countries');
+    if (focusCode) {
+      var el = box.querySelector('[data-k="' + focusCode + '"]');
+      if (el) setTimeout(function () { SpatialNav.focus(el); }, 0);
+    }
+  }
+
+  // ----------------------------------------------------------- Diagnostic
+  function openDiag(probeResult) {
+    var c = Player.current() || S.playing, err = Player.lastError(), body = $('diag-body');
+    var lines = [];
+    if (!c) {
+      lines.push(t('diag.nothing'));
+    } else {
+      lines.push(t('diag.channel', [c.name]));
+      lines.push(t('diag.engine', [Player.engine()]));
+      lines.push(t('diag.state', [Player.state()]));
+      lines.push(t('diag.retries', [Player.retries()]));
+      if (err) lines.push(t('diag.lastError', [err.kind + (err.http ? ' (HTTP ' + err.http + ')' : '') + (err.detail ? ' ' + err.detail : '')]));
+      var v = probeResult && probeResult.kind ? (probeResult.kind === 'provider_page' ? 'provider_page' : TvDiag.verdict(probeResult.kind))
+        : err ? TvDiag.verdict(err.kind) : 'ok';
+      if (probeResult && probeResult.status) lines.push(t('diag.result', [probeResult.status, probeResult.ms || 0, probeResult.type || '?']));
+      lines.push(t('diag.v.' + v));
+    }
+    body.innerHTML = lines.map(function (l) { return '<p>' + esc(TvDiag.redact(l)) + '</p>'; }).join('');
+    var items = [];
+    if (c) {
+      var playingOk = Player.state() === 'playing' && !err;
+      items.push({ k: 'probe', title: t('diag.probe'), sub: playingOk ? t('diag.probeSkipped') : '', run: function () {
+        if (Player.state() === 'playing' && !Player.lastError()) return toast(t('diag.probeSkipped'), 5000);
+        // Une seule connexion : le lecteur est arrete pendant le test.
+        var ch = c;
+        Player.stop();
+        body.innerHTML += '<p class="muted">' + esc(t('diag.probing')) + '</p>';
+        TvDiag.probe(ch.url, function (r) { S.playing = ch; openDiag(r); });
+      } });
+      items.push({ k: 'retry', title: t('diag.retry'), run: function () { backHome(); if (S.playing) Player.play(S.playing, previewRect()); } });
+    }
+    menu($('diag-menu'), items);
+    show('diag');
   }
 
   // ----------------------------------------------------------- Enregistreur maison
@@ -461,7 +565,9 @@
   function recAction(r, a) {
     if (a === 'play') {
       if (!(r.bytes > 0) || (r.status !== 'done' && r.status !== 'recording')) return toast(t('recs.notYet'));
-      Player.play({ id: 'rec_' + r.id, name: r.title, url: Home.fileUrl(r) }, null);
+      Home.fileUrl(r).then(function (url) {
+        Player.play({ id: 'rec_' + r.id, name: r.title, url: url }, null);
+      }).catch(function () { toast(t('home.offline', [(Home.get() || {}).name || ''])); });
       return;
     }
     // Deuxieme appui pour confirmer.
@@ -611,7 +717,8 @@
     var root = $(S.screen);
     if (Keys.is(code, Keys.BACK) && !inInput) {
       if (S.screen === 'recs' && Player.isFull()) { Player.stop(); show('recs'); renderRecs(); }
-      else if (S.screen === 'settings') backHome();
+      else if (S.screen === 'settings' || S.screen === 'search') backHome();
+      else if (S.screen === 'countries' || S.screen === 'diag') { renderGroups(); openSettings(); }
       else if (S.screen === 'homerec' || S.screen === 'recs') openSettings();
       else if (S.screen === 'recdlg') backHome();
       else if (S.screen === 'paywall') leavePaywall();
@@ -660,6 +767,6 @@
   function hm(ms) { var d = new Date(ms); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
 
   // Pour les tests automatiques.
-  window.__canalix = { S: S, homeKey: homeKey, openPaywall: openPaywall, openSettings: openSettings, openRecs: openRecs, openHomeRec: openHomeRec, openRecord: openRecord };
+  window.__canalix = { S: S, homeKey: homeKey, openSearch: openSearch, openCountries: openCountries, openDiag: openDiag, groupsList: groupsList, openPaywall: openPaywall, openSettings: openSettings, openRecs: openRecs, openHomeRec: openHomeRec, openRecord: openRecord };
   start();
 })();

@@ -51,6 +51,17 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         // Le canal "streamflow/background" est enregistre par CanalixApp
         // (il doit marcher meme sans ecran ouvert).
+        // Indice d'installation (ANDROID_ID) : l'app n'en envoie qu'une
+        // empreinte, pour que reinstaller ne redonne pas l'essai gratuit.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "streamflow/device")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "installId") {
+                    result.success(android.provider.Settings.Secure.getString(
+                        contentResolver, android.provider.Settings.Secure.ANDROID_ID))
+                } else {
+                    result.notImplemented()
+                }
+            }
         // Image dans l'image : bouton du lecteur, ou automatique en quittant l'app.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "streamflow/pip")
             .setMethodCallHandler { call, result ->

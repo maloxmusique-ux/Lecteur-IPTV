@@ -79,7 +79,10 @@ void main() {
 
     // Lecture depuis l'autre ecran, avec reprise (Range).
     final http = HttpClient();
-    final req = await http.getUrl(Uri.parse(client.fileUrl(rec)));
+    final url = await client.fileUrl(rec);
+    expect(url.contains(client.code), isFalse, reason: 'le code n\'est jamais dans l\'adresse');
+    expect(url.contains('?k='), isFalse);
+    final req = await http.getUrl(Uri.parse(url));
     req.headers.set('range', 'bytes=0-99');
     final res = await req.close();
     final body = await res.fold<List<int>>([], (a, b) => a..addAll(b));
@@ -93,6 +96,19 @@ void main() {
         .close();
     expect(bad.statusCode, 401);
     await bad.drain<void>();
+
+    // Ancienne forme avec le code dans l'adresse : refusee.
+    final old = await (await http.getUrl(Uri.parse(
+            'http://127.0.0.1:$homePort/files/${rec.id}.ts?k=${client.code}')))
+        .close();
+    expect(old.statusCode, 401);
+    await old.drain<void>();
+
+    // Jeton d'un autre fichier : refuse.
+    final other = url.replaceFirst('/files/${rec.id}.', '/files/autre.');
+    final wrong = await (await http.getUrl(Uri.parse(other))).close();
+    expect(wrong.statusCode, anyOf(401, 404));
+    await wrong.drain<void>();
 
     // Serie hebdomadaire creee depuis l'ecran.
     expect(

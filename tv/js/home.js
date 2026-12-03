@@ -111,9 +111,13 @@ var Home = (function () {
     },
     stop: function (id) { return call('/api/stop', { id: id }); },
     del: function (id) { return call('/api/delete', { id: id }); },
+    // Adresse de lecture : jeton temporaire (6 h) demande a l'enregistreur.
+    // Le code de jumelage ne va jamais dans une adresse.
     fileUrl: function (r) {
       var h = get();
-      return base(h) + '/files/' + encodeURIComponent(r.id) + '.' + (r.ext || 'ts') + '?k=' + encodeURIComponent(h.code);
+      return call('/api/token', { id: r.id }).then(function (j) {
+        return base(h) + '/files/' + encodeURIComponent(r.id) + '.' + (r.ext || 'ts') + '?t=' + encodeURIComponent(j.t);
+      });
     },
   };
 })();

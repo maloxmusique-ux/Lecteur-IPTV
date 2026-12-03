@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
+import 'home_auth.dart';
 import 'recorder.dart';
 
 /// Enregistreur maison : un appareil Canalix toujours allume a la maison
@@ -145,12 +146,11 @@ class HomeServer extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Code de jumelage : seulement dans l'en-tete (jamais dans l'adresse).
   bool _authorized(HttpRequest req) {
-    final k = req.headers.value('x-canalix-key') ??
-        req.uri.queryParameters['k'] ??
-        '';
+    final k = req.headers.value('x-canalix-key') ?? '';
     if (DateTime.now().isBefore(_lockedUntil)) return false;
-    if (k == code) {
+    if (HomeAuth.sameText(k, code)) {
       _fails = 0;
       return true;
     }
@@ -174,21 +174,45 @@ class HomeServer extends ChangeNotifier {
         await res.close();
         return;
       }
+      // Reseau local seulement (jamais Internet).
+      final from = req.connectionInfo?.remoteAddress;
+      if (from == null || !HomeAuth.isLocal(from)) {
+        res.statusCode = 403;
+        await res.close();
+        return;
+      }
       final path = req.uri.path;
       if (path == '/api/ping') {
         return await _json(res, {'app': 'canalix', 'name': name, 'v': 1});
+      }
+      // Fichiers : jeton temporaire lie au fichier (lecteurs video, qui ne
+      // savent pas toujours envoyer d'en-tete).
+      if (path.startsWith('/files/')) {
+        final id = path.substring(7).split('.').first;
+        if (!HomeAuth.checkFileToken(code, req.uri.queryParameters['t'], id)) {
+          res.statusCode = 401;
+          return await _json(res, {'error': 'token'});
+        }
+        return await _file(req, path.substring(7));
       }
       if (!_authorized(req)) {
         res.statusCode = 401;
         return await _json(res, {'error': 'code'});
       }
-      if (path.startsWith('/files/')) return await _file(req, path.substring(7));
       final body = req.method == 'POST'
           ? (jsonDecode(await utf8.decodeStream(req)) as Map?)
                   ?.cast<String, dynamic>() ??
               const <String, dynamic>{}
           : const <String, dynamic>{};
       switch (path) {
+        case '/api/token':
+          // Jeton de lecture d'un fichier (6 h).
+          final id = '${body['id'] ?? req.uri.queryParameters['id'] ?? ''}';
+          if (_find(id) == null) {
+            res.statusCode = 404;
+            return await _json(res, {'error': 'unknown'});
+          }
+          return await _json(res, {'t': HomeAuth.fileToken(code, id)});
         case '/api/list':
           final st = await recorder.storage();
           return await _json(res, {
@@ -432,8 +456,16 @@ class HomeClient extends ChangeNotifier {
   Map<String, String> get _h =>
       {'x-canalix-key': code, 'content-type': 'application/json'};
 
-  /// Adresse de lecture d'un enregistrement termine ou en cours.
-  String fileUrl(RemoteRec r) => '$_base/files/${r.id}.${r.ext}?k=$code';
+  /// Adresse de lecture d'un enregistrement : jeton temporaire (6 h) demande
+  /// a l'enregistreur ; le code de jumelage n'est jamais dans l'adresse.
+  Future<String> fileUrl(RemoteRec r) async {
+    final res = await http
+        .post(Uri.parse('$_base/api/token'), headers: _h, body: jsonEncode({'id': r.id}))
+        .timeout(const Duration(seconds: 6));
+    if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
+    final t = (jsonDecode(res.body) as Map)['t'] as String;
+    return '$_base/files/${r.id}.${r.ext}?t=${Uri.encodeQueryComponent(t)}';
+  }
 
   /// Cherche les enregistreurs Canalix sur le reseau local.
   static Future<List<FoundRecorder>> scan() async {

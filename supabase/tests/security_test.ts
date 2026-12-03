@@ -2,6 +2,8 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 
 Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key-0123456789");
+// Cle de TEST (graine 1..32), jamais une cle de production.
+Deno.env.set("LICENSE_ED25519_PRIVATE_KEY", "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA");
 const sec = await import("../functions/_shared/security.ts");
 
 Deno.test("licence signee : verifiable avec la cle publique, falsification refusee", async () => {

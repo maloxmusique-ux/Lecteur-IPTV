@@ -1,0 +1,8 @@
+{
+  "name": "canalix-tv-tests",
+  "private": true,
+  "description": "Tests de l'application tele (navigation a la telecommande simulee).",
+  "devDependencies": {
+    "jsdom": "24.1.3"
+  }
+}

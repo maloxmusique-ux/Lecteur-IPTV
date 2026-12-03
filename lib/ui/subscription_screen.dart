@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../config/brand.dart';
 import '../l10n/i18n.dart';
+import '../services/device_identity.dart';
 import '../services/license.dart';
 import '../services/store_billing.dart';
 
@@ -149,6 +150,16 @@ class _PaywallScreenState extends State<PaywallScreen> {
                 Text(tr('pay.oneDevice'),
                     style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant)),
+                if (info.trialNote != null && info.plan == null) ...[
+                  const SizedBox(height: 8),
+                  Text(tr(info.trialNote == 'network_limit' ? 'pay.trialNetwork' : 'pay.trialUsed'),
+                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                ],
+                if (lic.identityStorage == IdentityStorage.memoryOnly) ...[
+                  const SizedBox(height: 8),
+                  Text(tr('pay.insecureStorage'),
+                      style: theme.textTheme.bodySmall?.copyWith(color: Colors.orange.shade800)),
+                ],
                 if (lic.error == 'build_config' || lic.error == 'store_not_configured') ...[
                   const SizedBox(height: 8),
                   Text(tr(lic.error == 'build_config' ? 'pay.buildConfig' : 'pay.storeNotReady'),

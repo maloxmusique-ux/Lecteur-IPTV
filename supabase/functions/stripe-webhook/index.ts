@@ -219,6 +219,9 @@ Deno.serve(async (req) => {
         const dp = event.data.object as Stripe.Dispute;
         const chId = typeof dp.charge === "string" ? dp.charge : dp.charge.id;
         const mac = await macForCharge(await stripe.charges.retrieve(chId));
+        must(await db.from("stripe_disputes").upsert({
+          id: dp.id, mac, amount_cents: dp.amount, currency: dp.currency, status: dp.status,
+        }));
         if (mac) await withdraw(mac, "Paiement conteste");
         break;
       }

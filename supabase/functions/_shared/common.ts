@@ -93,37 +93,57 @@ export const GRACE_DAYS = 3;
  *  Un abonnement en retard de paiement (past_due) ne garde l'acces que
  *  jusqu'a la fin de la periode payee + 3 jours. Un acces a vie ou offert
  *  n'est jamais ecrase par un evenement d'abonnement. */
-export async function saveSubscription(sub: Stripe.Subscription, mac?: string) {
-  const device = mac ?? sub.metadata?.mac;
-  if (!device) return;
-  const { data: cur } = must(await db.from("licenses").select("*").eq("mac", device).maybeSingle());
+// deno-lint-ignore no-explicit-any
+type LicenseRow = Record<string, any>;
+
+/**
+ * Nouvelle ligne de licence pour cet etat d'abonnement Stripe, ou null s'il
+ * ne doit rien changer. Fonction pure (testee) ; le webhook relit toujours
+ * l'abonnement chez Stripe, donc l'ordre d'arrivee des evenements ne compte pas.
+ * Regles :
+ *  * un acces a vie ou un achat App Store / Google Play actif n'est jamais remplace ;
+ *  * un autre abonnement que celui de la licence ne la touche pas ;
+ *  * un abonnement termine ne touche jamais une licence qui n'est pas la sienne
+ *    (ex. ancien abonnement arrete apres un changement de forfait) ;
+ *  * en retard de paiement : 3 jours apres la fin de la periode payee.
+ */
+export function decideSubscription(sub: Stripe.Subscription, device: string, cur: LicenseRow | null, now = Date.now()): LicenseRow | null {
+  const alive = ["active", "trialing", "past_due"].includes(sub.status);
   if (cur) {
-    const curActive = cur.status !== "expired" && (cur.expires_at === null || new Date(cur.expires_at) > new Date());
-    if (curActive && cur.plan === "lifetime") return;
-    // Un achat App Store / Google Play actif n'est pas remplace (le paiement
-    // Stripe est refuse en amont). Un acces offert, lui, est remplace par l'abonnement paye.
-    if (curActive && (cur.source === "apple" || cur.source === "google")) return;
-    if (cur.stripe_subscription_id && cur.stripe_subscription_id !== sub.id) return;
+    const curActive = cur.status !== "expired" && (cur.expires_at === null || new Date(cur.expires_at).getTime() > now);
+    if (curActive && cur.plan === "lifetime") return null;
+    if (curActive && (cur.source === "apple" || cur.source === "google")) return null;
+    if (cur.stripe_subscription_id && cur.stripe_subscription_id !== sub.id) return null;
+    if (!alive && cur.stripe_subscription_id !== sub.id) return null;
+  } else if (!alive) {
+    return null; // rien a retirer
   }
   const plan = sub.metadata?.plan ?? "monthly";
-  const alive = ["active", "trialing", "past_due"].includes(sub.status);
   let expires = periodEnd(sub);
   if (sub.status === "past_due") {
-    const limit = graceEnd(cur?.paid_through ?? null, periodStart(sub));
+    const limit = graceEnd(cur?.paid_through ?? null, periodStart(sub), now);
     if (!expires || limit < expires) expires = limit;
   }
-  must(await db.from("licenses").upsert({
+  return {
     mac: device,
     plan,
     status: alive ? (sub.cancel_at_period_end ? "canceled" : "active") : "expired",
-    expires_at: alive ? expires : (expires ?? new Date().toISOString()),
+    expires_at: alive ? expires : (expires ?? new Date(now).toISOString()),
     paid_through: sub.status === "past_due" ? (cur?.paid_through ?? periodStart(sub)) : periodEnd(sub),
     auto_renew: alive && !sub.cancel_at_period_end,
     source: "stripe",
     stripe_customer_id: typeof sub.customer === "string" ? sub.customer : sub.customer?.id,
     stripe_subscription_id: sub.id,
-    updated_at: new Date().toISOString(),
-  }));
+    updated_at: new Date(now).toISOString(),
+  };
+}
+
+export async function saveSubscription(sub: Stripe.Subscription, mac?: string) {
+  const device = mac ?? sub.metadata?.mac;
+  if (!device) return;
+  const { data: cur } = must(await db.from("licenses").select("*").eq("mac", device).maybeSingle());
+  const row = decideSubscription(sub, device, cur);
+  if (row) must(await db.from("licenses").upsert(row));
 }
 
 /** Forfait correspondant a une duree offerte. */

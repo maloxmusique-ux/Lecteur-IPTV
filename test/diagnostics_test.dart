@@ -124,4 +124,16 @@ void main() {
     expect(retryDelay(ErrorKind.timeout, 0, live: true), const Duration(seconds: 2));
     expect(gaveUpMessageKey('HTTP error 403'), 'diag.stop403');
   });
+
+  test('cause probable : reseau, fournisseur, debit, appareil, DRM, codec', () {
+    DiagFinding f(DiagLevel l, String k, [List<Object> a = const []]) => DiagFinding(l, k, a);
+    expect(verdictOf([f(DiagLevel.error, 'diag.http403', [403])]), DiagVerdict.provider);
+    expect(verdictOf([f(DiagLevel.error, 'diag.timeout')]), DiagVerdict.network);
+    expect(verdictOf([f(DiagLevel.warn, 'diag.slowNet', ['3', '8'])]), DiagVerdict.bandwidth);
+    expect(verdictOf([f(DiagLevel.warn, 'diag.drops', [60])]), DiagVerdict.device);
+    expect(verdictOf([f(DiagLevel.warn, 'diag.lastError', ['codec (x)'])]), DiagVerdict.codec);
+    expect(verdictOf([f(DiagLevel.error, 'diag.drm'), f(DiagLevel.error, 'diag.timeout')]), DiagVerdict.drm,
+        reason: 'la DRM l\'emporte');
+    expect(verdictOf([f(DiagLevel.ok, 'diag.ts'), f(DiagLevel.info, 'diag.hwOn', ['vt'])]), DiagVerdict.none);
+  });
 }

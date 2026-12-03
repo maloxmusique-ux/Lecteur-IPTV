@@ -99,37 +99,57 @@ export const GRACE_DAYS = 3;
  *  Un abonnement en retard de paiement (past_due) ne garde l'acces que
  *  jusqu'a la fin de la periode payee + 3 jours. Un acces a vie ou offert
  *  n'est jamais ecrase par un evenement d'abonnement. */
-export async function saveSubscription(sub: Stripe.Subscription, mac?: string) {
-  const device = mac ?? sub.metadata?.mac;
-  if (!device) return;
-  const { data: cur } = must(await db.from("licenses").select("*").eq("mac", device).maybeSingle());
+// deno-lint-ignore no-explicit-any
+type LicenseRow = Record<string, any>;
+
+/**
+ * Nouvelle ligne de licence pour cet etat d'abonnement Stripe, ou null s'il
+ * ne doit rien changer. Fonction pure (testee) ; le webhook relit toujours
+ * l'abonnement chez Stripe, donc l'ordre d'arrivee des evenements ne compte pas.
+ * Regles :
+ *  * un acces a vie ou un achat App Store / Google Play actif n'est jamais remplace ;
+ *  * un autre abonnement que celui de la licence ne la touche pas ;
+ *  * un abonnement termine ne touche jamais une licence qui n'est pas la sienne
+ *    (ex. ancien abonnement arrete apres un changement de forfait) ;
+ *  * en retard de paiement : 3 jours apres la fin de la periode payee.
+ */
+export function decideSubscription(sub: Stripe.Subscription, device: string, cur: LicenseRow | null, now = Date.now()): LicenseRow | null {
+  const alive = ["active", "trialing", "past_due"].includes(sub.status);
   if (cur) {
-    const curActive = cur.status !== "expired" && (cur.expires_at === null || new Date(cur.expires_at) > new Date());
-    if (curActive && cur.plan === "lifetime") return;
-    // Un achat App Store / Google Play actif n'est pas remplace (le paiement
-    // Stripe est refuse en amont). Un acces offert, lui, est remplace par l'abonnement paye.
-    if (curActive && (cur.source === "apple" || cur.source === "google")) return;
-    if (cur.stripe_subscription_id && cur.stripe_subscription_id !== sub.id) return;
+    const curActive = cur.status !== "expired" && (cur.expires_at === null || new Date(cur.expires_at).getTime() > now);
+    if (curActive && cur.plan === "lifetime") return null;
+    if (curActive && (cur.source === "apple" || cur.source === "google")) return null;
+    if (cur.stripe_subscription_id && cur.stripe_subscription_id !== sub.id) return null;
+    if (!alive && cur.stripe_subscription_id !== sub.id) return null;
+  } else if (!alive) {
+    return null; // rien a retirer
   }
   const plan = sub.metadata?.plan ?? "monthly";
-  const alive = ["active", "trialing", "past_due"].includes(sub.status);
   let expires = periodEnd(sub);
   if (sub.status === "past_due") {
-    const limit = graceEnd(cur?.paid_through ?? null, periodStart(sub));
+    const limit = graceEnd(cur?.paid_through ?? null, periodStart(sub), now);
     if (!expires || limit < expires) expires = limit;
   }
-  must(await db.from("licenses").upsert({
+  return {
     mac: device,
     plan,
     status: alive ? (sub.cancel_at_period_end ? "canceled" : "active") : "expired",
-    expires_at: alive ? expires : (expires ?? new Date().toISOString()),
+    expires_at: alive ? expires : (expires ?? new Date(now).toISOString()),
     paid_through: sub.status === "past_due" ? (cur?.paid_through ?? periodStart(sub)) : periodEnd(sub),
     auto_renew: alive && !sub.cancel_at_period_end,
     source: "stripe",
     stripe_customer_id: typeof sub.customer === "string" ? sub.customer : sub.customer?.id,
     stripe_subscription_id: sub.id,
-    updated_at: new Date().toISOString(),
-  }));
+    updated_at: new Date(now).toISOString(),
+  };
+}
+
+export async function saveSubscription(sub: Stripe.Subscription, mac?: string) {
+  const device = mac ?? sub.metadata?.mac;
+  if (!device) return;
+  const { data: cur } = must(await db.from("licenses").select("*").eq("mac", device).maybeSingle());
+  const row = decideSubscription(sub, device, cur);
+  if (row) must(await db.from("licenses").upsert(row));
 }
 
 /** Forfait correspondant a une duree offerte. */
@@ -246,27 +266,39 @@ export async function keyId(pub: string): Promise<string> {
   return (await sha256hex(`canalix-key:${pub}`)).slice(0, 8);
 }
 
-/** Cle Ed25519 de signature des licences.
- *  LICENSE_ED25519_PRIVATE_KEY : graine de 32 octets en base64url (generee
- *  par tool/generate_license_keys.sh). A defaut : cle derivee du serveur. */
+/** Cle Ed25519 de signature des licences : LICENSE_ED25519_PRIVATE_KEY,
+ *  graine de 32 octets en base64url generee par tool/generate_license_keys.sh.
+ *  OBLIGATOIRE : il n'y a aucune cle de secours (ni derivee de la cle
+ *  service_role). Absente ou invalide : aucune licence n'est signee.
+ *  LICENSE_ED25519_PUBLIC_KEY (facultatif) : si present, la cle privee doit
+ *  y correspondre, sinon refus (erreur de copie detectee tout de suite).
+ *  La cle n'apparait jamais dans les messages d'erreur ni les journaux. */
+export class LicenseKeyError extends Error {}
+
 function licenseKey() {
   signingKey ??= (async () => {
-    const given = Deno.env.get("LICENSE_ED25519_PRIVATE_KEY")?.trim();
+    const given = Deno.env.get("LICENSE_ED25519_PRIVATE_KEY")?.trim() ?? "";
+    if (!given) throw new LicenseKeyError("license_key_missing");
     let seed: Uint8Array<ArrayBuffer>;
-    if (given) {
+    try {
       seed = fromB64url(given);
-      if (seed.length !== 32) throw new Error("LICENSE_ED25519_PRIVATE_KEY invalide (32 octets attendus)");
-    } else {
-      seed = await hkdf("license-ed25519-v1");
+    } catch {
+      throw new LicenseKeyError("license_key_invalid");
     }
+    if (seed.length !== 32) throw new LicenseKeyError("license_key_invalid");
     // Enveloppe PKCS#8 d'une cle Ed25519 brute.
     const prefix = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
     const pkcs8 = new Uint8Array([...prefix, ...seed]);
     const priv = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]);
     const jwk = await crypto.subtle.exportKey("jwk", priv);
     const pub = String(jwk.x);
+    const expected = Deno.env.get("LICENSE_ED25519_PUBLIC_KEY")?.trim();
+    if (expected && expected !== pub) throw new LicenseKeyError("license_key_mismatch");
     return { priv, pub, kid: await keyId(pub) };
-  })();
+  })().catch((e) => {
+    signingKey = null; // nouvel essai au prochain appel (secret corrige)
+    throw e;
+  });
   return signingKey;
 }
 
@@ -671,7 +703,7 @@ const MAC = /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/;
 const TRIAL_DAYS = Number(Deno.env.get("TRIAL_DAYS") ?? "7");
 const APP_NAME = Deno.env.get("APP_NAME") ?? "Canalix";
 /** Nouveaux essais gratuits par adresse IP et par 24 h. */
-const TRIALS_PER_IP = Number(Deno.env.get("TRIALS_PER_IP") ?? "5");
+const TRIALS_PER_IP = Number(Deno.env.get("TRIALS_PER_IP") ?? "3");
 
 function page(title: string, text: string): Response {
   const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8">
@@ -716,6 +748,8 @@ async function status(mac: string) {
   const body = {
     status: st,
     trialEndsAt: d.trial_ends_at,
+    // Pourquoi l'essai a ete refuse (deja utilise, limite du reseau).
+    trialNote: d.trial_note ?? null,
     plan: l?.plan ?? null,
     expiresAt: l?.expires_at ?? null,
     autoRenew: paidActive ? (l?.auto_renew ?? false) : false,
@@ -743,29 +777,56 @@ async function status(mac: string) {
   return { ...body, token };
 }
 
-/** Identifiant inconnu : creation, avec un seul essai par identifiant et
- *  un nombre limite d'essais par adresse IP. */
-async function register(req: Request, mac: string, hash: string, platform: string) {
+/** Requete permise par la limite [key] (n par fenetre de [seconds]) ? */
+async function allowed(key: string, n: number, seconds: number): Promise<boolean> {
+  const { data, error } = await db.rpc("hit_rate_limit", { p_key: key, p_limit: n, p_window_seconds: seconds });
+  if (error) {
+    console.error("limite de requetes indisponible", error.message);
+    return true; // la base est deja en panne : ne pas ajouter un refus
+  }
+  return data === true;
+}
+
+/** Essais par adresse IP : 3 par 24 h, 6 par 30 jours. Au dela, l'appareil
+ *  est cree sans essai (raison inscrite) ; il peut acheter ou demander un
+ *  acces au support. */
+const TRIALS_PER_MONTH = Number(Deno.env.get("TRIALS_PER_IP_MONTH") ?? "6");
+
+/** Identifiant inconnu : creation, sans redonner un essai deja utilise.
+ *  Un essai est deja utilise si l'identifiant OU l'indice d'installation
+ *  (empreinte calculee par l'app, ex. ANDROID_ID) a deja eu un essai. */
+async function register(ip: string, mac: string, hash: string, platform: string, rawHint: unknown) {
   const idHash = await sha256hex(`canalix-device:${mac}`);
-  const { data: seen } = must(await db.from("trial_history").select("trial_ends_at").eq("id_hash", idHash).maybeSingle());
+  const hint = typeof rawHint === "string" && /^[0-9a-f]{64}$/.test(rawHint)
+    ? await sha256hex(`canalix-hint-srv:${rawHint}`)
+    : null;
+  const hashes = hint ? [idHash, hint] : [idHash];
+  const { data: seen } = must(await db.from("trial_history").select("trial_ends_at").in("id_hash", hashes)
+    .order("trial_ends_at", { ascending: true }).limit(1));
   let trialEnds: string;
-  if (seen) {
-    trialEnds = seen.trial_ends_at; // essai deja utilise : pas de nouvel essai
+  let note: string | null = null;
+  if (seen && seen.length) {
+    trialEnds = seen[0].trial_ends_at; // essai deja utilise sur cet appareil
+    if (new Date(trialEnds).getTime() <= Date.now()) note = "already_used";
   } else {
-    const ip = await ipHash(req);
-    const since = new Date(Date.now() - 86400000).toISOString();
-    const { count } = must(await db.from("device_creations").select("id", { count: "exact", head: true })
-      .eq("ip_hash", ip).gte("created_at", since));
-    trialEnds = (count ?? 0) >= TRIALS_PER_IP
-      ? new Date().toISOString()
-      : new Date(Date.now() + TRIAL_DAYS * 86400000).toISOString();
+    const day = new Date(Date.now() - 86400000).toISOString();
+    const month = new Date(Date.now() - 30 * 86400000).toISOString();
+    const { count: perDay } = must(await db.from("device_creations").select("id", { count: "exact", head: true })
+      .eq("ip_hash", ip).gte("created_at", day));
+    const { count: perMonth } = must(await db.from("device_creations").select("id", { count: "exact", head: true })
+      .eq("ip_hash", ip).gte("created_at", month));
+    const limited = (perDay ?? 0) >= TRIALS_PER_IP || (perMonth ?? 0) >= TRIALS_PER_MONTH;
+    trialEnds = limited ? new Date().toISOString() : new Date(Date.now() + TRIAL_DAYS * 86400000).toISOString();
+    if (limited) note = "network_limit";
     must(await db.from("device_creations").insert({ ip_hash: ip }));
-    // Les traces d'adresse IP ne sont gardees que 48 h.
-    await db.from("device_creations").delete().lt("created_at", new Date(Date.now() - 2 * 86400000).toISOString());
-    must(await db.from("trial_history").insert({ id_hash: idHash, trial_ends_at: trialEnds }));
+    // Les traces d'adresse IP (empreintes) ne sont gardees que 30 jours.
+    await db.from("device_creations").delete().lt("created_at", month);
+    must(await db.from("trial_history").upsert(hashes.map((h) => ({ id_hash: h, trial_ends_at: trialEnds })), {
+      onConflict: "id_hash", ignoreDuplicates: true,
+    }));
   }
   const { error } = await db.from("devices").insert({
-    mac, secret_hash: hash, platform, trial_ends_at: trialEnds,
+    mac, secret_hash: hash, platform, trial_ends_at: trialEnds, trial_note: note,
   });
   if (error) {
     // Creation simultanee : on relit et on verifie le secret.
@@ -781,7 +842,14 @@ Deno.serve(async (req) => {
   if (req.method === "GET") {
     const u = new URL(req.url);
     // Cle publique de verification des licences (a inscrire dans l'app).
-    if (u.searchParams.has("pubkey")) return json({ ed25519: await licensePublicKey(), kid: await licenseKeyId() });
+    if (u.searchParams.has("pubkey")) {
+      try {
+        return json({ ed25519: await licensePublicKey(), kid: await licenseKeyId() });
+      } catch (e) {
+        if (e instanceof LicenseKeyError) return json({ error: e.message }, 503);
+        throw e;
+      }
+    }
     // Pages affichees apres le paiement Stripe.
     if (u.searchParams.has("done")) {
       return page("Paiement reçu", `Merci ! Retourne dans ${APP_NAME} : ton appareil se débloque dès que le paiement est confirmé.`);
@@ -796,13 +864,22 @@ Deno.serve(async (req) => {
     if (!MAC.test(mac) || typeof secret !== "string" || secret.length < 16 || secret.length > 200) {
       return json({ error: "invalid device" }, 400);
     }
+    // Limites de requetes (cote base, atomiques) : par adresse, par appareil
+    // et au total. L'appareil et le total ne dependent d'aucun en-tete HTTP.
+    const ip = await ipHash(req);
+    if (!(await allowed(`lic:ip:${ip}`, 120, 60)) || !(await allowed(`lic:dev:${mac}`, 30, 60)) ||
+      !(await allowed("lic:all", 6000, 60))) {
+      return json({ error: "rate_limited" }, 429);
+    }
 
     // Appareil : creation au premier appel, puis verification du secret.
     const hash = await sha256(secret);
     const { data: existing } = must(await db.from("devices").select("secret_hash").eq("mac", mac).maybeSingle());
     if (!existing) {
       if (action === "delete") return json({ deleted: true });
-      if (!(await register(req, mac, hash, String(platform ?? "").slice(0, 40)))) return json({ error: "forbidden" }, 403);
+      if (!(await register(ip, mac, hash, String(platform ?? "").slice(0, 40), body.hint))) {
+        return json({ error: "forbidden" }, 403);
+      }
     } else if (existing.secret_hash !== hash) {
       return json({ error: "forbidden" }, 403);
     } else {
@@ -917,18 +994,16 @@ Deno.serve(async (req) => {
       case "redeem": {
         // Code cadeau : "CANALIX-ABCD-EFGH" (tirets et espaces ignores).
         const code = String(rawCode ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 40);
-        const blocked = await grantBlocker(mac);
-        if (blocked) return json({ error: blocked }, 400);
-        const { data: months, error } = await db.rpc("redeem_code", { p_code: code, p_mac: mac });
+        // Code consomme ET licence activee dans la meme transaction SQL :
+        // si l'activation echoue, le code reste disponible.
+        const { error } = await db.rpc("redeem_and_grant", { p_code: code, p_mac: mac });
         if (error) {
           const m = String(error.message ?? "");
-          for (const k of ["invalid_code", "already_redeemed", "used"]) {
+          for (const k of ["invalid_code", "already_redeemed", "used", "already_subscribed", "already_lifetime"]) {
             if (m.includes(k)) return json({ error: k }, 400);
           }
           throw error;
         }
-        const err = await grantAccess(mac, Number(months), `Code ${code}`);
-        if (err) return json({ error: err }, 400);
         return json(await status(mac));
       }
 
@@ -936,6 +1011,11 @@ Deno.serve(async (req) => {
         return json({ error: "unknown action" }, 400);
     }
   } catch (e) {
+    // Cle de signature absente ou invalide : erreur explicite, aucune licence.
+    if (e instanceof LicenseKeyError) {
+      console.error(`Licences impossibles a signer : ${e.message}`);
+      return json({ error: e.message }, 503);
+    }
     console.error(e);
     return json({ error: "server error" }, 500);
   }

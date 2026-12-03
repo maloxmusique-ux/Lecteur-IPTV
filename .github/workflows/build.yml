@@ -67,6 +67,11 @@ jobs:
           node-version: "20"
       - name: Licence de la tele
         run: node tv/test/license.test.js
+      - name: Navigation de la tele (telecommande simulee, jsdom)
+        run: |
+          cd tv/test && npm install --no-audit --no-fund && node nav.test.js
+      - name: Base PostgreSQL reelle (migrations rejouees, concurrence)
+        run: bash tool/test_db.sh
 
   # Prouve que le code compile meme sans configuration de production.
   # Version de TEST (paiements simules), jamais signee ni publiee.

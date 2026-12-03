@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:streamflow/services/device_identity.dart';
 import 'package:streamflow/services/license.dart';
 
 /// Tests de securite des licences (version normale, PAS le mode test) :
@@ -33,6 +34,14 @@ class Signer {
   }
 }
 
+class MemStore implements SecretStore {
+  final Map<String, String> data = {};
+  @override
+  Future<String?> read(String key) async => data[key];
+  @override
+  Future<void> write(String key, String value) async => data[key] = value;
+}
+
 int now() => DateTime.now().millisecondsSinceEpoch;
 String iso(int ms) => DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toIso8601String();
 const day = 86400000;
@@ -49,12 +58,11 @@ MockClient server(Future<Map<String, Object?>> Function(Map<String, dynamic> req
 
 Future<LicenseService> start(http.Client client, List<String> keys,
     {Map<String, Object> prefs = const {}}) async {
-  SharedPreferences.setMockInitialValues({
-    'license_mac': mac,
-    'license_secret': secret,
-    ...prefs,
-  });
-  final l = LicenseService(client: client, pubKeys: keys, api: 'https://test/license');
+  SharedPreferences.setMockInitialValues({...prefs});
+  final store = MemStore()
+    ..data[DeviceIdentityStore.secureKey] = jsonEncode({'mac': mac, 'secret': secret});
+  final l = LicenseService(
+      client: client, pubKeys: keys, api: 'https://test/license', secretStore: store);
   await l.init();
   await l.refresh();
   return l;

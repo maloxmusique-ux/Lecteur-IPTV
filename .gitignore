@@ -53,3 +53,5 @@ app.*.map.json
 key.properties
 tv/dist/
 tv/build/
+tv/test/node_modules/
+test-results/logs/

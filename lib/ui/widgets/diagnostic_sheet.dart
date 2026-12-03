@@ -73,6 +73,13 @@ class _DiagnosticSheetState extends State<_DiagnosticSheet> {
                 child: ListView(
                   shrinkWrap: true,
                   children: [
+                    if (r.verdict != DiagVerdict.none)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.lightbulb_outline_rounded),
+                        title: Text(tr('diag.verdict.${r.verdict.name}'),
+                            style: const TextStyle(fontWeight: FontWeight.w600)),
+                      ),
                     if (r.level.index <= DiagLevel.info.index)
                       ListTile(
                         contentPadding: EdgeInsets.zero,

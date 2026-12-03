@@ -99,37 +99,57 @@ export const GRACE_DAYS = 3;
  *  Un abonnement en retard de paiement (past_due) ne garde l'acces que
  *  jusqu'a la fin de la periode payee + 3 jours. Un acces a vie ou offert
  *  n'est jamais ecrase par un evenement d'abonnement. */
-export async function saveSubscription(sub: Stripe.Subscription, mac?: string) {
-  const device = mac ?? sub.metadata?.mac;
-  if (!device) return;
-  const { data: cur } = must(await db.from("licenses").select("*").eq("mac", device).maybeSingle());
+// deno-lint-ignore no-explicit-any
+type LicenseRow = Record<string, any>;
+
+/**
+ * Nouvelle ligne de licence pour cet etat d'abonnement Stripe, ou null s'il
+ * ne doit rien changer. Fonction pure (testee) ; le webhook relit toujours
+ * l'abonnement chez Stripe, donc l'ordre d'arrivee des evenements ne compte pas.
+ * Regles :
+ *  * un acces a vie ou un achat App Store / Google Play actif n'est jamais remplace ;
+ *  * un autre abonnement que celui de la licence ne la touche pas ;
+ *  * un abonnement termine ne touche jamais une licence qui n'est pas la sienne
+ *    (ex. ancien abonnement arrete apres un changement de forfait) ;
+ *  * en retard de paiement : 3 jours apres la fin de la periode payee.
+ */
+export function decideSubscription(sub: Stripe.Subscription, device: string, cur: LicenseRow | null, now = Date.now()): LicenseRow | null {
+  const alive = ["active", "trialing", "past_due"].includes(sub.status);
   if (cur) {
-    const curActive = cur.status !== "expired" && (cur.expires_at === null || new Date(cur.expires_at) > new Date());
-    if (curActive && cur.plan === "lifetime") return;
-    // Un achat App Store / Google Play actif n'est pas remplace (le paiement
-    // Stripe est refuse en amont). Un acces offert, lui, est remplace par l'abonnement paye.
-    if (curActive && (cur.source === "apple" || cur.source === "google")) return;
-    if (cur.stripe_subscription_id && cur.stripe_subscription_id !== sub.id) return;
+    const curActive = cur.status !== "expired" && (cur.expires_at === null || new Date(cur.expires_at).getTime() > now);
+    if (curActive && cur.plan === "lifetime") return null;
+    if (curActive && (cur.source === "apple" || cur.source === "google")) return null;
+    if (cur.stripe_subscription_id && cur.stripe_subscription_id !== sub.id) return null;
+    if (!alive && cur.stripe_subscription_id !== sub.id) return null;
+  } else if (!alive) {
+    return null; // rien a retirer
   }
   const plan = sub.metadata?.plan ?? "monthly";
-  const alive = ["active", "trialing", "past_due"].includes(sub.status);
   let expires = periodEnd(sub);
   if (sub.status === "past_due") {
-    const limit = graceEnd(cur?.paid_through ?? null, periodStart(sub));
+    const limit = graceEnd(cur?.paid_through ?? null, periodStart(sub), now);
     if (!expires || limit < expires) expires = limit;
   }
-  must(await db.from("licenses").upsert({
+  return {
     mac: device,
     plan,
     status: alive ? (sub.cancel_at_period_end ? "canceled" : "active") : "expired",
-    expires_at: alive ? expires : (expires ?? new Date().toISOString()),
+    expires_at: alive ? expires : (expires ?? new Date(now).toISOString()),
     paid_through: sub.status === "past_due" ? (cur?.paid_through ?? periodStart(sub)) : periodEnd(sub),
     auto_renew: alive && !sub.cancel_at_period_end,
     source: "stripe",
     stripe_customer_id: typeof sub.customer === "string" ? sub.customer : sub.customer?.id,
     stripe_subscription_id: sub.id,
-    updated_at: new Date().toISOString(),
-  }));
+    updated_at: new Date(now).toISOString(),
+  };
+}
+
+export async function saveSubscription(sub: Stripe.Subscription, mac?: string) {
+  const device = mac ?? sub.metadata?.mac;
+  if (!device) return;
+  const { data: cur } = must(await db.from("licenses").select("*").eq("mac", device).maybeSingle());
+  const row = decideSubscription(sub, device, cur);
+  if (row) must(await db.from("licenses").upsert(row));
 }
 
 /** Forfait correspondant a une duree offerte. */
@@ -246,27 +266,39 @@ export async function keyId(pub: string): Promise<string> {
   return (await sha256hex(`canalix-key:${pub}`)).slice(0, 8);
 }
 
-/** Cle Ed25519 de signature des licences.
- *  LICENSE_ED25519_PRIVATE_KEY : graine de 32 octets en base64url (generee
- *  par tool/generate_license_keys.sh). A defaut : cle derivee du serveur. */
+/** Cle Ed25519 de signature des licences : LICENSE_ED25519_PRIVATE_KEY,
+ *  graine de 32 octets en base64url generee par tool/generate_license_keys.sh.
+ *  OBLIGATOIRE : il n'y a aucune cle de secours (ni derivee de la cle
+ *  service_role). Absente ou invalide : aucune licence n'est signee.
+ *  LICENSE_ED25519_PUBLIC_KEY (facultatif) : si present, la cle privee doit
+ *  y correspondre, sinon refus (erreur de copie detectee tout de suite).
+ *  La cle n'apparait jamais dans les messages d'erreur ni les journaux. */
+export class LicenseKeyError extends Error {}
+
 function licenseKey() {
   signingKey ??= (async () => {
-    const given = Deno.env.get("LICENSE_ED25519_PRIVATE_KEY")?.trim();
+    const given = Deno.env.get("LICENSE_ED25519_PRIVATE_KEY")?.trim() ?? "";
+    if (!given) throw new LicenseKeyError("license_key_missing");
     let seed: Uint8Array<ArrayBuffer>;
-    if (given) {
+    try {
       seed = fromB64url(given);
-      if (seed.length !== 32) throw new Error("LICENSE_ED25519_PRIVATE_KEY invalide (32 octets attendus)");
-    } else {
-      seed = await hkdf("license-ed25519-v1");
+    } catch {
+      throw new LicenseKeyError("license_key_invalid");
     }
+    if (seed.length !== 32) throw new LicenseKeyError("license_key_invalid");
     // Enveloppe PKCS#8 d'une cle Ed25519 brute.
     const prefix = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
     const pkcs8 = new Uint8Array([...prefix, ...seed]);
     const priv = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]);
     const jwk = await crypto.subtle.exportKey("jwk", priv);
     const pub = String(jwk.x);
+    const expected = Deno.env.get("LICENSE_ED25519_PUBLIC_KEY")?.trim();
+    if (expected && expected !== pub) throw new LicenseKeyError("license_key_mismatch");
     return { priv, pub, kid: await keyId(pub) };
-  })();
+  })().catch((e) => {
+    signingKey = null; // nouvel essai au prochain appel (secret corrige)
+    throw e;
+  });
   return signingKey;
 }
 

@@ -47,6 +47,13 @@ async function passHash(): Promise<string | null> {
   return expected.length < 10 ? null : await sha256(expected);
 }
 
+/** Pagination : page (0...), taille 10 a 200 (50 par defaut). */
+function paging(body: Record<string, unknown>) {
+  const size = Math.min(200, Math.max(10, Math.floor(Number(body.size ?? 50)) || 50));
+  const page = Math.max(0, Math.floor(Number(body.page ?? 0)) || 0);
+  return { from: page * size, to: page * size + size - 1, page, size };
+}
+
 const isActive = (l: { status: string | null; expires_at: string | null } | null, now = Date.now()) =>
   !!l && !!l.status && l.status !== "expired" && (l.expires_at === null || new Date(l.expires_at).getTime() > now);
 
@@ -60,6 +67,12 @@ Deno.serve(async (req) => {
   if (!ph) return json({ error: "Le mot de passe ADMIN_PASSWORD n'est pas configuré (10 caractères minimum)." }, 503);
 
   const ip = await ipHash(req);
+  // Limite generale (base, atomique) : par adresse et au total, en plus du
+  // blocage des connexions ratees. Le total ne depend d'aucun en-tete.
+  for (const [key, n] of [[`adm:ip:${ip}`, 120], ["adm:all", 600]] as const) {
+    const { data: ok, error } = await db.rpc("hit_rate_limit", { p_key: key, p_limit: n, p_window_seconds: 60 });
+    if (!error && ok !== true) return json({ error: "Trop de requêtes, réessaie dans une minute." }, 429);
+  }
   const body = await req.json().catch(() => ({}));
   const action = String(body.action ?? "");
 
@@ -115,53 +128,33 @@ Deno.serve(async (req) => {
       }
 
       case "stats": {
-        const now = Date.now();
-        const { count: devices } = must(await db.from("devices").select("mac", { count: "exact", head: true }));
-        const { data: inTrial } = must(await db.from("devices").select("mac")
-          .gt("trial_ends_at", new Date(now).toISOString()));
-        const { data: lic } = must(await db.from("licenses").select("mac, plan, status, expires_at, source, auto_renew"));
-        const { data: devs } = must(await db.from("devices").select("platform"));
-        const { data: pays } = must(await db.from("payments").select("amount_cents, created_at, plan"));
-        const { data: arch } = must(await db.from("payments_archive").select("amount_cents, paid_at"));
-        const active = (lic ?? []).filter((l) => isActive(l, now));
-        const licensed = new Set((lic ?? []).map((l) => l.mac));
-        const month = new Date(); month.setDate(1); month.setHours(0, 0, 0, 0);
-        const year = new Date(month); year.setMonth(0);
-        const all = [
-          ...(pays ?? []).map((p) => ({ c: p.amount_cents, d: new Date(p.created_at), plan: p.plan })),
-          ...(arch ?? []).map((p) => ({ c: p.amount_cents, d: new Date(p.paid_at), plan: null })),
-        ];
-        const sum = (f: (x: { c: number; d: Date; plan: string | null }) => boolean) =>
-          all.filter(f).reduce((a, x) => a + x.c, 0);
-        const platforms: Record<string, number> = {};
-        for (const d of devs ?? []) {
-          const p = String(d.platform || "inconnu").split(/[ /]/)[0].toLowerCase();
-          platforms[p] = (platforms[p] ?? 0) + 1;
-        }
+        // Calcule par la base (vues admin_*) : rien n'est charge en entier.
+        const [st, rev, plat, revPlat] = await Promise.all([
+          db.from("admin_stats").select("*").single(),
+          db.from("admin_revenue").select("*").single(),
+          db.from("admin_platforms").select("*"),
+          db.from("admin_revenue_platform").select("*"),
+        ]);
+        for (const x of [st, rev, plat, revPlat]) must(x);
+        const n = (v: unknown) => Number(v ?? 0);
+        const s0 = st.data!, r0 = rev.data!;
         return json({
-          devices: devices ?? 0,
-          // Essai en cours = date d'essai pas finie et aucune licence.
-          trials: (inTrial ?? []).filter((d) => !licensed.has(d.mac)).length,
-          active: active.length,
-          paying: active.filter((l) => ["stripe", "apple", "google"].includes(l.source)).length,
-          gifted: active.filter((l) => l.source === "gift").length,
-          lifetime: active.filter((l) => l.plan === "lifetime").length,
-          renewing: active.filter((l) => l.auto_renew).length,
-          expired: (lic ?? []).length - active.length,
-          bySource: active.reduce((a: Record<string, number>, l) => ({ ...a, [l.source]: (a[l.source] ?? 0) + 1 }), {}),
-          platforms,
-          revenueMonth: sum((x) => x.d >= month),
-          revenueYear: sum((x) => x.d >= year),
-          revenueTotal: sum(() => true),
-          revenueLifetime: sum((x) => x.plan === "lifetime"),
-          refunds: -sum((x) => x.c < 0),
+          devices: n(s0.devices), devicesActive30d: n(s0.devices_active_30d), trials: n(s0.trials),
+          active: n(s0.active), paying: n(s0.paying), gifted: n(s0.gifted), lifetime: n(s0.lifetime),
+          renewing: n(s0.renewing), expired: n(s0.expired), codesUsed: n(s0.codes_used),
+          disputes: n(s0.disputes), trialsRefused30d: n(s0.trials_refused_30d),
+          platforms: Object.fromEntries((plat.data ?? []).map((p) => [p.platform, n(p.devices)])),
+          revenueByPlatform: Object.fromEntries((revPlat.data ?? []).map((p) => [p.platform, n(p.cents)])),
+          revenueMonth: n(r0.month), revenueYear: n(r0.year), revenueTotal: n(r0.total),
+          revenueLifetime: n(r0.lifetime), refunds: n(r0.refunds), disputed: n(r0.disputed),
         });
       }
 
       case "payments": {
-        const { data } = must(await db.from("payments").select("id, mac, plan, amount_cents, currency, created_at")
-          .order("created_at", { ascending: false }).limit(100));
-        return json({ payments: data ?? [] });
+        const { from, to, page, size } = paging(body);
+        const { data, count } = must(await db.from("payments").select("id, mac, plan, amount_cents, currency, created_at", { count: "exact" })
+          .order("created_at", { ascending: false }).range(from, to));
+        return json({ payments: data ?? [], total: count ?? 0, page, size });
       }
 
       case "createCodes": {
@@ -250,13 +243,14 @@ Deno.serve(async (req) => {
       case "devices": {
         const q = String(body.search ?? "").toUpperCase().replace(/[^0-9A-F:]/g, "").slice(0, 17);
         const filter = String(body.filter ?? "");
-        let query = db.from("dashboard").select("*").limit(200);
+        const { from, to, page, size } = paging(body);
+        let query = db.from("dashboard").select("*", { count: "exact" }).order("installed_at", { ascending: false }).range(from, to);
         if (q) query = query.ilike("mac", `%${q}%`);
         if (filter === "gift") query = query.eq("source", "gift");
         if (filter === "paid") query = query.in("source", ["stripe", "apple", "google"]);
         if (filter === "expired") query = query.eq("status", "expired");
-        const { data } = must(await query);
-        return json({ devices: data ?? [] });
+        const { data, count } = must(await query);
+        return json({ devices: data ?? [], total: count ?? 0, page, size });
       }
 
       case "history": {
@@ -277,10 +271,40 @@ Deno.serve(async (req) => {
         });
       }
 
+      case "transfer": {
+        // Client qui remplace son appareil : la licence (Stripe ou offerte)
+        // passe de l'ancien identifiant au nouveau. L'ancien perd l'acces.
+        const from = String(body.from ?? "").toUpperCase().trim();
+        const to = String(body.to ?? "").toUpperCase().trim();
+        if (!MAC.test(from) || !MAC.test(to) || from === to) return json({ error: "Identifiants invalides" }, 400);
+        const { data: dst } = must(await db.from("devices").select("mac").eq("mac", to).maybeSingle());
+        if (!dst) return json({ error: "Nouvel appareil inconnu : ouvre d'abord l'app dessus, connecté à Internet." }, 404);
+        const { data: l } = must(await db.from("licenses").select("*").eq("mac", from).maybeSingle());
+        if (!l) return json({ error: "Aucune licence sur l'ancien appareil" }, 404);
+        if (l.source === "apple" || l.source === "google") {
+          return json({ error: "Achat de boutique : il suffit de « Restaurer mes achats » sur le nouvel appareil." }, 400);
+        }
+        const { data: cur } = must(await db.from("licenses").select("status, expires_at").eq("mac", to).maybeSingle());
+        if (cur && isActive(cur)) return json({ error: "Le nouvel appareil a déjà un accès actif." }, 400);
+        if (l.stripe_subscription_id) {
+          // Les prochains renouvellements doivent viser le nouvel appareil.
+          await stripe.subscriptions.update(l.stripe_subscription_id, { metadata: { mac: to, plan: l.plan } });
+        }
+        // Une seule instruction (changement de cle) : jamais de licence perdue
+        // ni dupliquee. Une ancienne licence expiree du nouvel appareil est remplacee.
+        if (cur) must(await db.from("licenses").delete().eq("mac", to));
+        must(await db.from("licenses").update({ mac: to, note: `Transfere depuis ${from}`, updated_at: new Date().toISOString() })
+          .eq("mac", from));
+        await audit("transfer", to, { from, plan: l.plan, source: l.source });
+        await audit("transfer", from, { to });
+        return json({ ok: true });
+      }
+
       case "audit": {
-        const { data } = must(await db.from("admin_audit").select("action, target, detail, created_at")
-          .order("created_at", { ascending: false }).limit(150));
-        return json({ entries: data ?? [] });
+        const { from, to, page, size } = paging(body);
+        const { data, count } = must(await db.from("admin_audit").select("action, target, detail, created_at", { count: "exact" })
+          .order("created_at", { ascending: false }).range(from, to));
+        return json({ entries: data ?? [], total: count ?? 0, page, size });
       }
 
       default:

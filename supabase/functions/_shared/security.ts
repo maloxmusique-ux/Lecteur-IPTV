@@ -65,27 +65,39 @@ export async function keyId(pub: string): Promise<string> {
   return (await sha256hex(`canalix-key:${pub}`)).slice(0, 8);
 }
 
-/** Cle Ed25519 de signature des licences.
- *  LICENSE_ED25519_PRIVATE_KEY : graine de 32 octets en base64url (generee
- *  par tool/generate_license_keys.sh). A defaut : cle derivee du serveur. */
+/** Cle Ed25519 de signature des licences : LICENSE_ED25519_PRIVATE_KEY,
+ *  graine de 32 octets en base64url generee par tool/generate_license_keys.sh.
+ *  OBLIGATOIRE : il n'y a aucune cle de secours (ni derivee de la cle
+ *  service_role). Absente ou invalide : aucune licence n'est signee.
+ *  LICENSE_ED25519_PUBLIC_KEY (facultatif) : si present, la cle privee doit
+ *  y correspondre, sinon refus (erreur de copie detectee tout de suite).
+ *  La cle n'apparait jamais dans les messages d'erreur ni les journaux. */
+export class LicenseKeyError extends Error {}
+
 function licenseKey() {
   signingKey ??= (async () => {
-    const given = Deno.env.get("LICENSE_ED25519_PRIVATE_KEY")?.trim();
+    const given = Deno.env.get("LICENSE_ED25519_PRIVATE_KEY")?.trim() ?? "";
+    if (!given) throw new LicenseKeyError("license_key_missing");
     let seed: Uint8Array<ArrayBuffer>;
-    if (given) {
+    try {
       seed = fromB64url(given);
-      if (seed.length !== 32) throw new Error("LICENSE_ED25519_PRIVATE_KEY invalide (32 octets attendus)");
-    } else {
-      seed = await hkdf("license-ed25519-v1");
+    } catch {
+      throw new LicenseKeyError("license_key_invalid");
     }
+    if (seed.length !== 32) throw new LicenseKeyError("license_key_invalid");
     // Enveloppe PKCS#8 d'une cle Ed25519 brute.
     const prefix = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
     const pkcs8 = new Uint8Array([...prefix, ...seed]);
     const priv = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]);
     const jwk = await crypto.subtle.exportKey("jwk", priv);
     const pub = String(jwk.x);
+    const expected = Deno.env.get("LICENSE_ED25519_PUBLIC_KEY")?.trim();
+    if (expected && expected !== pub) throw new LicenseKeyError("license_key_mismatch");
     return { priv, pub, kid: await keyId(pub) };
-  })();
+  })().catch((e) => {
+    signingKey = null; // nouvel essai au prochain appel (secret corrige)
+    throw e;
+  });
   return signingKey;
 }
 

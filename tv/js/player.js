@@ -6,9 +6,10 @@ var Player = (function () {
   var avEl = document.getElementById('avplay');
   var useAv = !!(window.webapis && webapis.avplay);
   var hls = null, current = null, retries = 0, retryTimer = null;
+  var lastError = null, gaveUp = false, state = 'stopped';
   var listeners = { state: [] };
 
-  function emit(s) { listeners.state.forEach(function (f) { f(s); }); }
+  function emit(s) { state = s; listeners.state.forEach(function (f) { f(s, lastError); }); }
 
   /** Place la video dans un rectangle de l'ecran (apercu) ou en plein ecran. */
   function place(rect) {
@@ -44,20 +45,23 @@ var Player = (function () {
         webapis.avplay.setListener({
           onbufferingstart: function () { emit('loading'); },
           onbufferingcomplete: function () { emit('playing'); },
-          onerror: function () { fail(); },
+          onerror: function (type) { fail({ av: String(type || '') }); },
           onstreamcompleted: function () { emit('ended'); },
         });
         place(stage.classList.contains('full') ? null : stage.getBoundingClientRect());
         webapis.avplay.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX');
-        webapis.avplay.prepareAsync(function () { webapis.avplay.play(); retries = 0; emit('playing'); }, fail);
-      } catch (e) { fail(); }
+        webapis.avplay.prepareAsync(function () { webapis.avplay.play(); retries = 0; lastError = null; emit('playing'); },
+          function (e) { fail({ av: String((e && e.name) || e || '') }); });
+      } catch (e) { fail({ av: String((e && e.name) || e || '') }); }
       return;
     }
     avEl.classList.add('hidden'); video.classList.remove('hidden');
     var isHls = /\.m3u8(\?|$)/i.test(url);
     if (isHls && !video.canPlayType('application/vnd.apple.mpegurl') && window.Hls && Hls.isSupported()) {
       hls = new Hls({ liveSyncDurationCount: 3, maxBufferLength: 30 });
-      hls.on(Hls.Events.ERROR, function (_, d) { if (d.fatal) fail(); });
+      hls.on(Hls.Events.ERROR, function (_, d) {
+        if (d.fatal) fail({ http: d.response && d.response.code, text: d.details || d.type });
+      });
       hls.loadSource(url);
       hls.attachMedia(video);
     } else {
@@ -67,28 +71,39 @@ var Player = (function () {
     if (p && p.catch) p.catch(function () {});
   }
 
-  // Reconnexion automatique (5 essais, de plus en plus espaces).
-  function fail() {
+  // Reconnexion automatique : DRM jamais, acces refuse ou chaine introuvable
+  // 5 fois, direct sans limite (delai jusqu'a 15 s), film 4 fois.
+  function fail(info) {
     if (!current) return;
-    if (retries >= 5) { emit('failed'); return; }
+    var kind = TvDiag.classify(info);
+    lastError = { kind: kind, detail: TvDiag.redact((info && (info.av || info.text)) || ''), http: info && info.http };
+    var delay = TvDiag.retryDelay(kind, retries, current.live !== false);
+    clearTimeout(retryTimer);
+    if (delay < 0) { gaveUp = true; emit('failed'); return; }
     retries++;
     emit('reconnecting');
-    clearTimeout(retryTimer);
-    retryTimer = setTimeout(function () { if (current) start(current.url); }, 1000 * retries);
+    retryTimer = setTimeout(function () { if (current) start(current.url); }, delay);
   }
 
-  video.addEventListener('playing', function () { retries = 0; emit('playing'); });
+  video.addEventListener('playing', function () { retries = 0; lastError = null; gaveUp = false; emit('playing'); });
   video.addEventListener('waiting', function () { emit('loading'); });
-  video.addEventListener('error', fail);
+  video.addEventListener('error', function () { fail({ media: video.error && video.error.code }); });
 
   return {
     on: function (ev, f) { listeners[ev].push(f); },
-    play: function (ch, rect) { current = ch; retries = 0; place(rect); start(ch.url); },
+    play: function (ch, rect) { current = ch; retries = 0; gaveUp = false; lastError = null; place(rect); start(ch.url); },
+    /** « Reessayer » apres un arret des tentatives. */
+    retryNow: function () { if (!current) return; retries = 0; gaveUp = false; lastError = null; start(current.url); },
+    lastError: function () { return lastError; },
+    gaveUp: function () { return gaveUp; },
+    state: function () { return state; },
+    retries: function () { return retries; },
+    engine: function () { return useAv ? 'AVPlay (Samsung)' : (hls ? 'hls.js' : 'video HTML5'); },
     current: function () { return current; },
     place: place,
     fullscreen: function (on, rect) { place(on ? null : rect); },
     isFull: function () { return stage.classList.contains('full'); },
-    stop: function () { current = null; stopInternal(); stage.classList.add('hidden'); emit('stopped'); },
+    stop: function () { current = null; gaveUp = false; stopInternal(); stage.classList.add('hidden'); emit('stopped'); },
     pauseToggle: function () {
       if (useAv) { try { var s = webapis.avplay.getState(); s === 'PLAYING' ? webapis.avplay.pause() : webapis.avplay.play(); } catch (e) {} return; }
       video.paused ? video.play() : video.pause();

@@ -40,6 +40,7 @@ input{background:#0B0E13;color:var(--text);border:3px solid var(--line);border-r
 .item .ph{display:grid;place-items:center;font-size:20px;font-weight:700;color:var(--muted)}
 .item.sel{background:var(--card2)}
 .item.playing .name{color:var(--accent);font-weight:700}
+.item.fav .name{color:var(--accent);font-weight:700}
 .groups .item{height:66px}.groups .item .name{font-size:26px}
 .preview-box{position:relative;width:100%;aspect-ratio:16/9;background:#000;border-radius:18px;overflow:hidden}
 .hint{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);text-align:center;padding:30px}

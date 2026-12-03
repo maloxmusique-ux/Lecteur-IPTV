@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -9,6 +8,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/brand.dart';
+import 'device_identity.dart';
+import 'install_hint.dart';
 import 'license_token.dart';
 import 'store_billing.dart';
 
@@ -67,6 +68,10 @@ class LicenseInfo {
   /// de l'appareil reculee) : il faut se connecter a Internet.
   final bool needsOnline;
 
+  /// Pourquoi le serveur n'a pas donne d'essai (information, non signee) :
+  /// already_used (deja utilise sur cet appareil), network_limit.
+  final String? trialNote;
+
   const LicenseInfo({
     required this.status,
     required this.trialEndsAt,
@@ -76,6 +81,7 @@ class LicenseInfo {
     this.source = '',
     this.payments = const [],
     this.needsOnline = false,
+    this.trialNote,
   });
 
   LicenseInfo copyWith({LicenseStatus? status, bool? needsOnline}) =>
@@ -88,6 +94,7 @@ class LicenseInfo {
         source: source,
         payments: payments,
         needsOnline: needsOnline ?? this.needsOnline,
+        trialNote: trialNote,
       );
 
   bool get canPlay => status != LicenseStatus.expired;
@@ -113,6 +120,7 @@ class LicenseInfo {
         for (final p in (j['payments'] as List? ?? const []))
           Payment.fromJson(p as Map<String, dynamic>),
       ],
+      trialNote: j['trialNote'] as String?,
     );
   }
 
@@ -150,10 +158,14 @@ class LicenseService extends ChangeNotifier {
   static DateTime clockNow() => _clock.now();
 
   /// [client], [pubKeys] et [api] ne servent qu'aux tests.
-  LicenseService({http.Client? client, List<String>? pubKeys, String? api})
+  LicenseService(
+      {http.Client? client, List<String>? pubKeys, String? api, SecretStore? secretStore})
       : _http = client ?? http.Client(),
         _pubKeys = pubKeys ?? Brand.licensePubKeys,
-        _api = api ?? Brand.licenseApi;
+        _api = api ?? Brand.licenseApi,
+        _secretStore = secretStore ?? const SystemSecretStore();
+
+  final SecretStore _secretStore;
 
   final http.Client _http;
   final List<String> _pubKeys;
@@ -262,37 +274,16 @@ class LicenseService extends ChangeNotifier {
     try {
       final dir = await getApplicationSupportDirectory();
       file = File('${dir.path}/device.json');
-      if (await file.exists()) {
-        final j = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-        mac = j['mac'] as String;
-        _secret = j['secret'] as String;
-        await _prefs.setString('license_mac', mac);
-        return;
-      }
     } catch (_) {}
-    final m = _prefs.getString('license_mac');
-    final s = _prefs.getString('license_secret');
-    if (m != null && s != null) {
-      mac = m;
-      _secret = s;
-    } else {
-      final r = Random.secure();
-      final bytes = List<int>.generate(6, (_) => r.nextInt(256));
-      bytes[0] =
-          (bytes[0] & 0xFC) |
-          0x02; // adresse "locale", jamais celle d'un vrai materiel
-      mac = bytes
-          .map((b) => b.toRadixString(16).padLeft(2, '0'))
-          .join(':')
-          .toUpperCase();
-      _secret = base64Url.encode(List<int>.generate(24, (_) => r.nextInt(256)));
-    }
-    await _prefs.setString('license_mac', mac);
-    await _prefs.setString('license_secret', _secret);
-    try {
-      await file?.writeAsString(jsonEncode({'mac': mac, 'secret': _secret}));
-    } catch (_) {}
+    final store = DeviceIdentityStore(secure: _secretStore, prefs: _prefs, legacyFile: file);
+    final id = await store.load();
+    mac = id.mac;
+    _secret = id.secret;
+    identityStorage = store.storage;
   }
+
+  /// Ou est garde le secret de l'appareil (memoryOnly = probleme signale).
+  IdentityStorage identityStorage = IdentityStorage.secure;
 
   /// Versions boutiques : l'abonnement vient d'Apple ou de Google. L'essai
   /// gratuit est l'offre de bienvenue de la boutique (pas de minuterie
@@ -388,6 +379,7 @@ class LicenseService extends ChangeNotifier {
       autoRenew: t.renews,
       source: same ? extra.source : '',
       payments: extra?.payments ?? const [],
+      trialNote: extra?.trialNote,
     );
   }
 
@@ -453,6 +445,7 @@ class LicenseService extends ChangeNotifier {
   ]) async {
     if (_erased) throw Exception('erased');
     if (Brand.testMode) return _testCall(action, extra);
+    final hint = await InstallHint.get();
     final res = await _http
         .post(
           Uri.parse(_api),
@@ -467,6 +460,7 @@ class LicenseService extends ChangeNotifier {
             'device': mac,
             'secret': _secret,
             'platform': Platform.operatingSystem,
+            'hint': ?hint,
             ...extra,
           }),
         )

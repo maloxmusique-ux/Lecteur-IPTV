@@ -577,11 +577,22 @@ class _RemoteTile extends StatelessWidget {
     };
     final canPlay = r.bytes > 0 &&
         (r.status == RecStatus.done || r.active);
-    void play() {
+    Future<void> play() async {
+      final String url;
+      try {
+        url = await home.fileUrl(r);
+      } catch (_) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(tr('home.offline'))));
+        }
+        return;
+      }
+      if (!context.mounted) return;
       final c = Channel(
         id: 'hrec_${r.id}',
         name: r.title,
-        url: home.fileUrl(r),
+        url: url,
         logo: r.logo,
         group: r.channel,
         type: ContentType.movie,

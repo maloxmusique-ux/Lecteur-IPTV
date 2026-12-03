@@ -1,9 +1,10 @@
 // Tests V3 : adresse IP non falsifiable, rotation de cle, TOTP non reutilisable,
 // sessions revoquees, grace des abonnements en retard, prix.
-import { assert, assertEquals, assertNotEquals } from "jsr:@std/assert@1";
+import { assert, assertEquals } from "jsr:@std/assert@1";
 
 Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key-0123456789");
 Deno.env.set("SUPABASE_URL", "http://127.0.0.1:1");
+Deno.env.set("LICENSE_ED25519_PRIVATE_KEY", "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA");
 const sec = await import("../functions/_shared/security.ts");
 
 Deno.test("IP : le 1er element de x-forwarded-for (fixe par le client) est ignore", () => {
@@ -28,24 +29,52 @@ Deno.test("licence : identifiant de cle (k) inclus et signe", async () => {
   assertEquals(body.k.length, 8);
 });
 
-Deno.test("cle dediee LICENSE_ED25519_PRIVATE_KEY : utilisee a la place de la cle derivee", async () => {
-  const derived = await sec.licensePublicKey();
-  const seed = sec.b64url(crypto.getRandomValues(new Uint8Array(32)));
-  Deno.env.set("LICENSE_ED25519_PRIVATE_KEY", seed);
-  // Nouvelle instance du module (la cle est gardee en memoire par instance).
-  const sec2 = await import("../functions/_shared/security.ts?cle-dediee");
-  const pub = await sec2.licensePublicKey();
-  assertNotEquals(pub, derived);
-  const t = await sec2.signLicense({ d: "x" });
-  const [b, s] = t.split(".");
+Deno.test("cle privee : utilisee, cle publique correspondante", async () => {
+  const pub = await sec.licensePublicKey();
+  const t = await sec.signLicense({ d: "x" });
+  const [b, sg] = t.split(".");
   const key = await crypto.subtle.importKey("raw", sec.fromB64url(pub), { name: "Ed25519" }, false, ["verify"]);
-  assert(await crypto.subtle.verify("Ed25519", key, sec.fromB64url(s), new TextEncoder().encode(b)));
-  Deno.env.set("LICENSE_ED25519_PRIVATE_KEY", "trop-court");
-  const sec3 = await import("../functions/_shared/security.ts?cle-invalide");
-  let failed = false;
-  try { await sec3.licensePublicKey(); } catch { failed = true; }
-  assert(failed, "une cle invalide doit empecher de signer");
-  Deno.env.delete("LICENSE_ED25519_PRIVATE_KEY");
+  assert(await crypto.subtle.verify("Ed25519", key, sec.fromB64url(sg), new TextEncoder().encode(b)));
+});
+
+// Chaque cas charge une nouvelle instance du module (la cle est gardee en memoire).
+async function withKey(env: Record<string, string | undefined>, tag: string) {
+  const saved: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(env)) {
+    saved[k] = Deno.env.get(k);
+    if (v === undefined) Deno.env.delete(k); else Deno.env.set(k, v);
+  }
+  try {
+    const m = await import(`../functions/_shared/security.ts?${tag}`);
+    try {
+      await m.signLicense({ d: "x" });
+      return "ok";
+    } catch (e) {
+      assert(e instanceof m.LicenseKeyError, "erreur explicite attendue");
+      return (e as Error).message;
+    }
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) Deno.env.delete(k); else Deno.env.set(k, v);
+  }
+}
+
+Deno.test("cle privee absente : refus explicite, AUCUN secours par la cle service_role", async () => {
+  assertEquals(await withKey({ LICENSE_ED25519_PRIVATE_KEY: undefined }, "absente"), "license_key_missing");
+  assertEquals(await withKey({ LICENSE_ED25519_PRIVATE_KEY: "" }, "vide"), "license_key_missing");
+});
+
+Deno.test("cle privee invalide : refus explicite, la cle n'apparait pas dans l'erreur", async () => {
+  const bad = "trop-court-et-secret";
+  const msg = await withKey({ LICENSE_ED25519_PRIVATE_KEY: bad }, "invalide");
+  assertEquals(msg, "license_key_invalid");
+  assert(!msg.includes(bad));
+  assertEquals(await withKey({ LICENSE_ED25519_PRIVATE_KEY: "!!!pas du base64!!!" }, "illisible"), "license_key_invalid");
+});
+
+Deno.test("cle publique attendue differente : refus (erreur de copie detectee)", async () => {
+  assertEquals(await withKey({ LICENSE_ED25519_PUBLIC_KEY: "A".repeat(43) }, "mauvaise-pub"), "license_key_mismatch");
+  const pub = await sec.licensePublicKey();
+  assertEquals(await withKey({ LICENSE_ED25519_PUBLIC_KEY: pub }, "bonne-pub"), "ok");
 });
 
 Deno.test("TOTP : le pas de temps est renvoye (pour refuser un 2e usage)", async () => {

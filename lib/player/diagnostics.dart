@@ -24,6 +24,44 @@ class DiagFinding {
   const DiagFinding(this.level, this.key, [this.args = const []]);
 }
 
+/// Famille du probleme, pour dire a l'utilisateur ou chercher.
+enum DiagVerdict { none, network, provider, codec, drm, bandwidth, device }
+
+/// Cause la plus probable d'apres les constats (la plus grave l'emporte).
+DiagVerdict verdictOf(List<DiagFinding> findings) {
+  const order = [
+    DiagVerdict.drm, DiagVerdict.provider, DiagVerdict.network,
+    DiagVerdict.codec, DiagVerdict.bandwidth, DiagVerdict.device,
+  ];
+  final found = <DiagVerdict>{};
+  for (final f in findings) {
+    if (f.level == DiagLevel.ok || f.level == DiagLevel.info) continue;
+    switch (f.key) {
+      case 'diag.drm':
+        found.add(DiagVerdict.drm);
+      case 'diag.http403' || 'diag.http404' || 'diag.http5xx' || 'diag.httpOther' ||
+            'diag.html' || 'diag.hlsEmpty' || 'diag.empty':
+        found.add(DiagVerdict.provider);
+      case 'diag.timeout' || 'diag.network':
+        found.add(DiagVerdict.network);
+      case 'diag.slowNet' || 'diag.lowCache':
+        found.add(DiagVerdict.bandwidth);
+      case 'diag.drops' || 'diag.avsync':
+        found.add(DiagVerdict.device);
+      case 'diag.lastError':
+        final kind = f.args.isEmpty ? '' : '${f.args.first}';
+        if (kind.startsWith('codec')) found.add(DiagVerdict.codec);
+        if (kind.startsWith('drm')) found.add(DiagVerdict.drm);
+        if (kind.startsWith('http')) found.add(DiagVerdict.provider);
+        if (kind.startsWith('network') || kind.startsWith('timeout')) found.add(DiagVerdict.network);
+    }
+  }
+  for (final v in order) {
+    if (found.contains(v)) return v;
+  }
+  return DiagVerdict.none;
+}
+
 class DiagReport {
   final DateTime at;
   final String url; // deja masquee
@@ -31,6 +69,9 @@ class DiagReport {
   final Map<String, String> stats;
 
   const DiagReport(this.at, this.url, this.findings, this.stats);
+
+  /// Cause la plus probable.
+  DiagVerdict get verdict => verdictOf(findings);
 
   /// Pire niveau trouve.
   DiagLevel get level => findings.fold(
@@ -40,7 +81,8 @@ class DiagReport {
   String toText(String Function(String key, List<Object> args) t) {
     final b = StringBuffer()
       ..writeln('Canalix, diagnostic du ${at.toIso8601String()}')
-      ..writeln('Flux : $url');
+      ..writeln('Flux : $url')
+      ..writeln('Cause probable : ${verdict.name}');
     for (final f in findings) {
       b.writeln('[${f.level.name}] ${t(f.key, f.args)}');
     }

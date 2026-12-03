@@ -2,11 +2,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:streamflow/services/license_token.dart';
 
 // Licence signee par le vrai code du serveur (supabase/functions/_shared/
-// security.ts) avec une cle de test : verifie que l'app et le serveur
+// security.ts) avec la cle de TEST LICENSE_ED25519_PRIVATE_KEY=AQIDBA...HyA (graine 1..32) : verifie que l'app et le serveur
 // s'entendent sur le format et la signature.
 const token =
-    'eyJkIjoiMDI6QUI6Q0Q6RUY6MDE6MjMiLCJzIjoiYWN0aXZlIiwicCI6InllYXJseSIsImUiOiIyMDI3LTEyLTAxVDAwOjAwOjAwLjAwMFoiLCJ0IjoiMjAyNi0xMS0wOFQwMDowMDowMC4wMDBaIiwiaWF0IjoxNzY0NTQ3MjAwMDAwfQ.FKuFvtZWMWSAXWMdInJybAMxTSXO9siSr9TeDCSuLUtTwYpa5HuvGG6F1y4L-cdAnQHKazowSUO7WvcWke-hCQ';
-const pub = '9iHcMg6dCDjUQYFjU5ZVFOwthHi7v-O0chDqSpbtgqw';
+    'eyJkIjoiMDI6QUI6Q0Q6RUY6MDE6MjMiLCJzIjoiYWN0aXZlIiwicCI6InllYXJseSIsImUiOiIyMDI3LTEyLTAxVDAwOjAwOjAwLjAwMFoiLCJ0IjoiMjAyNi0xMS0wOFQwMDowMDowMC4wMDBaIiwiciI6ZmFsc2UsImlhdCI6MTc2NDU0NzIwMDAwMCwiayI6ImI3ZDg4MzMwIn0.jA_E1BPvZ0KLlispOwTMkbP4Io0yGK7wcmHobPShMlV2FDpcRfjz-aaovEbJpXSQdJXCFSvD_v_h4Z3mr_bGDg';
+const pub = 'ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ';
 const device = '02:AB:CD:EF:01:23';
 
 void main() {
