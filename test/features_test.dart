@@ -227,7 +227,7 @@ void main() {
     expect(Vault.decrypt(enc), plain);
     expect(Vault.decrypt(plain), plain); // ancien format en clair
     Vault.useKey(Uint8List.fromList(List.filled(32, 8)));
-    expect(() => Vault.decrypt(enc), throwsA(anything));
+    expect(() => Vault.decrypt(enc), throwsA(isA<VaultKeyLost>()));
   });
 
   test('Series : titres, diffusions hebdomadaires', () {

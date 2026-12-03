@@ -7,7 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../player/diagnostics.dart' show redact;
-import 'vault.dart';
+import 'credential_store.dart';
 
 /// Type de serveur fourni par le VPN de l'utilisateur.
 enum ProxyKind { socks5, http }
@@ -70,24 +70,39 @@ class ProxyBridge {
 
   static bool get active => _server != null;
 
+  static Future<CredentialStore> _store() async =>
+      CredentialStore(await SharedPreferences.getInstance(), _prefKey);
+
+  /// Faux : reglage garde en memoire seulement (stockage securise
+  /// indisponible ou choix de l'utilisateur).
+  static bool persisted = true;
+
   static Future<void> init() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_prefKey);
-    if (raw != null) {
+    final load = await (await _store()).load();
+    if (load.plain != null) {
       try {
-        config = ProxyConfig.fromJson(
-            jsonDecode(Vault.decrypt(raw)) as Map<String, dynamic>);
+        config = ProxyConfig.fromJson(jsonDecode(load.plain!) as Map<String, dynamic>);
       } catch (_) {}
     }
     await _apply();
   }
 
-  /// Enregistre (mot de passe chiffre) et applique.
+  /// Enregistre (mot de passe chiffre, jamais en clair) et applique.
   static Future<void> save(ProxyConfig c) async {
     config = c;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefKey, Vault.encrypt(jsonEncode(c.toJson())));
+    persisted = await (await _store()).save(jsonEncode(c.toJson()));
     await _apply();
+  }
+
+  /// Reenregistre le reglage courant (l'utilisateur reactive la memorisation).
+  static Future<void> resave() async {
+    persisted = await (await _store()).save(jsonEncode(config.toJson()));
+  }
+
+  /// Retire le reglage du stockage (il reste actif pour la session).
+  static Future<void> forget() async {
+    await (await _store()).forget();
+    persisted = false;
   }
 
   static Future<void> _apply() async {

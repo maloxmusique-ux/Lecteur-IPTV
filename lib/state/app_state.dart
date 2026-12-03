@@ -9,7 +9,8 @@ import '../models/models.dart';
 import '../player/diagnostics.dart' show redact;
 import '../models/profile.dart';
 import '../services/repository.dart';
-import '../services/vault.dart';
+import '../services/credential_store.dart';
+import '../services/proxy.dart';
 import '../services/xtream_api.dart';
 import 'settings.dart';
 
@@ -80,24 +81,33 @@ class AppState extends ChangeNotifier {
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
     legalAccepted = _prefs.getBool('legal_v1') ?? false;
-    _loadSourcesAndProfiles();
+    await _loadSourcesAndProfiles();
     _clock = Timer.periodic(const Duration(seconds: 30), (_) {
       minuteTick.value++;
     });
     if (active != null) unawaited(_loadActive());
   }
 
-  void _loadSourcesAndProfiles() {
-    final raw = _prefs.getString('sources');
+  /// Etat des identifiants enregistres (affiche dans Sources).
+  CredentialStatus credentialStatus = CredentialStatus.ok;
+
+  /// Faux : les identifiants ne vivent qu'en memoire (stockage securise
+  /// indisponible ou choix de l'utilisateur).
+  bool credentialsPersisted = true;
+
+  CredentialStore get _sourceStore => CredentialStore(_prefs, 'sources');
+
+  Future<void> _loadSourcesAndProfiles() async {
     sources = [];
-    if (raw != null) {
+    final load = await _sourceStore.load();
+    credentialStatus = load.status;
+    credentialsPersisted = _sourceStore.willPersist;
+    if (load.plain != null) {
       try {
         sources = [
-          for (final e in jsonDecode(Vault.decrypt(raw)) as List)
+          for (final e in jsonDecode(load.plain!) as List)
             Source.fromJson(e as Map<String, dynamic>),
         ];
-        // Ancienne version en clair : on chiffre tout de suite.
-        if (!Vault.isEncrypted(raw)) unawaited(_saveSources());
       } catch (e) {
         debugPrint('Sources illisibles : ${redact('$e')}');
       }
@@ -127,7 +137,7 @@ class AppState extends ChangeNotifier {
   Future<void> reloadAll() async {
     await _prefs.reload();
     legalAccepted = _prefs.getBool('legal_v1') ?? legalAccepted;
-    _loadSourcesAndProfiles();
+    await _loadSourcesAndProfiles();
     profileChosen = true;
     catalog = Catalog.empty;
     epg = EpgData.empty;
@@ -232,9 +242,56 @@ class AppState extends ChangeNotifier {
     await _loadActive();
   }
 
-  /// Les sources contiennent les identifiants : toujours chiffrees.
-  Future<void> _saveSources() => _prefs.setString('sources',
-      Vault.encrypt(jsonEncode([for (final s in sources) s.toJson()])));
+  /// Les sources contiennent les identifiants : toujours chiffrees, jamais
+  /// en clair. Sans stockage securise : memoire seulement.
+  Future<void> _saveSources() async {
+    credentialsPersisted =
+        await _sourceStore.save(jsonEncode([for (final s in sources) s.toJson()]));
+  }
+
+  /// Relit les listes illisibles si la cle de securite est revenue.
+  /// Vrai si elles ont ete recuperees.
+  Future<bool> recoverUnreadableSources() async {
+    final plain = _sourceStore.tryRecover();
+    if (plain == null) return false;
+    final old = [
+      for (final e in jsonDecode(plain) as List) Source.fromJson(e as Map<String, dynamic>),
+    ];
+    final ids = {for (final s in sources) s.id};
+    sources = [...sources, ...old.where((s) => !ids.contains(s.id))];
+    await _saveSources();
+    if (credentialsPersisted) {
+      await _sourceStore.discardLost();
+      credentialStatus = CredentialStatus.ok;
+    }
+    active ??= sources.isEmpty ? null : sources.first;
+    notifyListeners();
+    if (active != null && catalog.live.isEmpty) unawaited(_loadActive());
+    return true;
+  }
+
+  /// Supprime les listes illisibles (choix explicite de l'utilisateur).
+  Future<void> discardUnreadableSources() async {
+    await _sourceStore.discardLost();
+    credentialStatus = CredentialStatus.ok;
+    notifyListeners();
+  }
+
+  /// Memoriser ou non les identifiants IPTV sur cet appareil.
+  Future<void> setRememberCredentials(bool remember) async {
+    await _prefs.setBool(CredentialStore.noPersistKey, !remember);
+    if (remember) {
+      await _saveSources();
+      await ProxyBridge.resave();
+    } else {
+      await _sourceStore.forget();
+      await ProxyBridge.forget();
+      credentialsPersisted = false;
+    }
+    notifyListeners();
+  }
+
+  bool get rememberCredentials => !CredentialStore.userOptOut(_prefs);
 
   // --------------------------------------------------------------- Loading
 

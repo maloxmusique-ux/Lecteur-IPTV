@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import '../config/brand.dart';
 import '../l10n/i18n.dart';
 import '../models/models.dart';
+import '../services/credential_store.dart';
+import '../services/vault.dart';
 import '../state/app_state.dart';
 import 'legal_screen.dart';
 import 'settings_screen.dart';
@@ -42,7 +44,9 @@ class SourcesView extends StatelessWidget {
         icon: const Icon(Icons.add_rounded),
         label: Text(tr('common.add')),
       ),
-      body: app.sources.isEmpty
+      body: Column(children: [
+        const CredentialNotice(),
+        Expanded(child: app.sources.isEmpty
           ? Center(
               child: Padding(
                 padding: const EdgeInsets.all(32),
@@ -142,7 +146,97 @@ class SourcesView extends StatelessWidget {
                     ),
                   ),
               ],
-            ),
+            )),
+      ]),
+    );
+  }
+}
+
+/// Avertissement sur l'enregistrement des identifiants (stockage securise
+/// indisponible, cle perdue). Rien n'est affiche quand tout va bien.
+class CredentialNotice extends StatelessWidget {
+  const CredentialNotice({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.watch<AppState>();
+    final theme = Theme.of(context);
+    final String? text;
+    var unreadable = false;
+    if (app.credentialStatus == CredentialStatus.unreadable) {
+      text = tr('vault.unreadable');
+      unreadable = true;
+    } else if (!app.rememberCredentials) {
+      text = null;
+    } else if (app.credentialStatus == CredentialStatus.plainLegacy) {
+      text = tr('vault.plainLegacy');
+    } else if (Vault.state == VaultState.unavailable) {
+      text = tr('vault.unavailable');
+    } else if (Vault.state == VaultState.legacyFile) {
+      text = tr('vault.legacyFile');
+    } else {
+      text = null;
+    }
+    if (text == null) return const SizedBox.shrink();
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      color: theme.colorScheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(Icons.shield_outlined, color: theme.colorScheme.onSecondaryContainer),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(text,
+                    style: theme.textTheme.bodyMedium
+                        ?.copyWith(color: theme.colorScheme.onSecondaryContainer)),
+              ),
+            ]),
+            Wrap(alignment: WrapAlignment.end, spacing: 4, children: [
+              if (unreadable) ...[
+                TextButton(
+                  onPressed: () async {
+                    final ok = await app.recoverUnreadableSources();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(tr(ok ? 'vault.recovered' : 'vault.stillLocked'))));
+                    }
+                  },
+                  child: Text(tr('common.retry')),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (c) => AlertDialog(
+                        title: Text(tr('vault.discard')),
+                        content: Text(tr('vault.discardConfirm')),
+                        actions: [
+                          TextButton(
+                              onPressed: () => Navigator.pop(c, false),
+                              child: Text(tr('common.cancel'))),
+                          FilledButton(
+                              onPressed: () => Navigator.pop(c, true),
+                              child: Text(tr('common.delete'))),
+                        ],
+                      ),
+                    );
+                    if (ok == true) await app.discardUnreadableSources();
+                  },
+                  child: Text(tr('vault.discard')),
+                ),
+              ] else if (Vault.canPersist || app.credentialStatus == CredentialStatus.plainLegacy)
+                TextButton(
+                  onPressed: () => app.setRememberCredentials(false),
+                  child: Text(tr('vault.forget')),
+                ),
+            ]),
+          ],
+        ),
+      ),
     );
   }
 }

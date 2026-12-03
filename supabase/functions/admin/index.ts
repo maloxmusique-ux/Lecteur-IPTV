@@ -10,6 +10,7 @@
 //  - aucune cle secrete dans le portail (il ne connait que la cle publique).
 import { cors, db, grantAccess, json, must, sha256, stripe } from "../_shared/common.ts";
 import { checkSession, ipHash, newSession, totpStep } from "../_shared/security.ts";
+import { checkLimits } from "../_shared/ratelimit.ts";
 
 const MAC = /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/;
 // Sans 0/O, 1/I/L : faciles a dicter et a taper avec une telecommande.
@@ -69,10 +70,15 @@ Deno.serve(async (req) => {
   const ip = await ipHash(req);
   // Limite generale (base, atomique) : par adresse et au total, en plus du
   // blocage des connexions ratees. Le total ne depend d'aucun en-tete.
-  for (const [key, n] of [[`adm:ip:${ip}`, 120], ["adm:all", 600]] as const) {
-    const { data: ok, error } = await db.rpc("hit_rate_limit", { p_key: key, p_limit: n, p_window_seconds: 60 });
-    if (!error && ok !== true) return json({ error: "Trop de requêtes, réessaie dans une minute." }, 429);
+  // Base indisponible : 503 explicite, jamais d'acces par defaut.
+  const lim = await checkLimits((f, a) => db.rpc(f, a), [
+    { key: `adm:ip:${ip}`, limit: 120, windowSeconds: 60 },
+    { key: "adm:all", limit: 600, windowSeconds: 60 },
+  ]);
+  if (lim === "unavailable") {
+    return json({ error: "Service momentanément indisponible (contrôle des requêtes). Réessaie plus tard." }, 503);
   }
+  if (lim === "limited") return json({ error: "Trop de requêtes, réessaie dans une minute." }, 429);
   const body = await req.json().catch(() => ({}));
   const action = String(body.action ?? "");
 
@@ -113,7 +119,9 @@ Deno.serve(async (req) => {
       return json({ token: await newSession(ph), otp: !!totp });
     }
 
-    const { data: rev } = await db.from("admin_state").select("value").eq("key", "revoked_before").maybeSingle();
+    // Lecture obligatoire : une erreur ici ne doit pas faire accepter une
+    // session deconnectee par « Se deconnecter partout ».
+    const { data: rev } = must(await db.from("admin_state").select("value").eq("key", "revoked_before").maybeSingle());
     const revokedBefore = Number(rev?.value ?? 0);
     if (!(await checkSession(req.headers.get("x-admin-session") ?? "", ph, revokedBefore))) {
       return json({ error: "session" }, 401);

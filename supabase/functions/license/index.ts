@@ -14,6 +14,7 @@ import {
 import { ipHash, LicenseKeyError, licenseKeyId, licensePublicKey, sha256hex, signLicense } from "../_shared/security.ts";
 import { appleTransaction, googlePurchase, type StoreState } from "../_shared/stores.ts";
 import { applyStore } from "../_shared/entitlements.ts";
+import { checkLimits } from "../_shared/ratelimit.ts";
 
 const MAC = /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/;
 const TRIAL_DAYS = Number(Deno.env.get("TRIAL_DAYS") ?? "7");
@@ -93,15 +94,6 @@ async function status(mac: string) {
   return { ...body, token };
 }
 
-/** Requete permise par la limite [key] (n par fenetre de [seconds]) ? */
-async function allowed(key: string, n: number, seconds: number): Promise<boolean> {
-  const { data, error } = await db.rpc("hit_rate_limit", { p_key: key, p_limit: n, p_window_seconds: seconds });
-  if (error) {
-    console.error("limite de requetes indisponible", error.message);
-    return true; // la base est deja en panne : ne pas ajouter un refus
-  }
-  return data === true;
-}
 
 /** Essais par adresse IP : 3 par 24 h, 6 par 30 jours. Au dela, l'appareil
  *  est cree sans essai (raison inscrite) ; il peut acheter ou demander un
@@ -183,10 +175,14 @@ Deno.serve(async (req) => {
     // Limites de requetes (cote base, atomiques) : par adresse, par appareil
     // et au total. L'appareil et le total ne dependent d'aucun en-tete HTTP.
     const ip = await ipHash(req);
-    if (!(await allowed(`lic:ip:${ip}`, 120, 60)) || !(await allowed(`lic:dev:${mac}`, 30, 60)) ||
-      !(await allowed("lic:all", 6000, 60))) {
-      return json({ error: "rate_limited" }, 429);
-    }
+    // Base indisponible : refus explicite (503), jamais d'acces par defaut.
+    const lim = await checkLimits((f, a) => db.rpc(f, a), [
+      { key: `lic:ip:${ip}`, limit: 120, windowSeconds: 60 },
+      { key: `lic:dev:${mac}`, limit: 30, windowSeconds: 60 },
+      { key: "lic:all", limit: 6000, windowSeconds: 60 },
+    ]);
+    if (lim === "unavailable") return json({ error: "rate_limit_unavailable" }, 503);
+    if (lim === "limited") return json({ error: "rate_limited" }, 429);
 
     // Appareil : creation au premier appel, puis verification du secret.
     const hash = await sha256(secret);

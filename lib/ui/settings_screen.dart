@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../l10n/i18n.dart';
 import '../models/models.dart';
 import '../services/backup.dart';
+import '../services/vault.dart';
 import '../services/recorder.dart';
 import '../services/reminders.dart';
 import '../state/app_state.dart';
@@ -496,6 +497,24 @@ class SettingsView extends StatelessWidget {
 
           // ------------------------------------------ Sauvegarde
           section(tr('settings.backup')),
+          SwitchListTile(
+            secondary: const Icon(Icons.key_rounded),
+            title: Text(tr('vault.remember')),
+            subtitle: Text(!app.rememberCredentials
+                ? tr('vault.off')
+                : switch (Vault.state) {
+                    VaultState.secure => tr('vault.secure'),
+                    VaultState.legacyFile => tr('vault.legacyFile'),
+                    VaultState.unavailable => tr('vault.unavailable'),
+                  }),
+            value: app.rememberCredentials && Vault.canPersist,
+            onChanged: Vault.canPersist
+                ? (v) async {
+                    if (app.parentalOn && !await askPin(context)) return;
+                    await app.setRememberCredentials(v);
+                  }
+                : null,
+          ),
           ListTile(
             leading: const Icon(Icons.upload_file_rounded),
             title: Text(tr('backup.export')),
@@ -550,12 +569,14 @@ class SettingsView extends StatelessWidget {
               final reminders = context.read<ReminderService>();
               final recorder = context.read<RecordingService>();
               try {
-                await Backup.restore(await f.readAsBytes());
+                final saved = await Backup.restore(await f.readAsBytes());
                 await settings.reload();
                 await reminders.reload();
                 await recorder.reload();
                 await app.reloadAll();
-                if (context.mounted) toast(context, tr('backup.restored'));
+                if (context.mounted) {
+                  toast(context, tr(saved ? 'backup.restored' : 'backup.restoredNoCredentials'));
+                }
               } catch (e) {
                 if (context.mounted) toast(context, tr('backup.invalid'));
               }
