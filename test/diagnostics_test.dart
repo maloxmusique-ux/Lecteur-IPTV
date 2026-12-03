@@ -114,4 +114,14 @@ void main() {
     expect(text.contains('secret'), isFalse);
     expect(utf8.encode(text).isNotEmpty, isTrue);
   });
+
+  test('politique de reconnexion : DRM jamais, 403/404 cinq fois, direct illimite', () {
+    expect(retryDelay(ErrorKind.drm, 0, live: true), isNull);
+    expect(retryDelay(ErrorKind.http403, 4, live: true), isNotNull);
+    expect(retryDelay(ErrorKind.http403, 5, live: true), isNull);
+    expect(retryDelay(ErrorKind.network, 500, live: true), const Duration(seconds: 15));
+    expect(retryDelay(ErrorKind.network, 4, live: false), isNull);
+    expect(retryDelay(ErrorKind.timeout, 0, live: true), const Duration(seconds: 2));
+    expect(gaveUpMessageKey('HTTP error 403'), 'diag.stop403');
+  });
 }

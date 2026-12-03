@@ -485,19 +485,29 @@ class _BufferingIndicator extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2)),
+                if (engine.gaveUp)
+                  const Icon(Icons.error_outline_rounded, color: Colors.white)
+                else
+                  const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2)),
                 const SizedBox(width: 12),
                 Flexible(
                   child: Text(
-                    tr(reconnectMessageKey(engine.lastError, engine.retries),
-                        [engine.retries]),
+                    engine.gaveUp
+                        ? tr(gaveUpMessageKey(engine.lastError))
+                        : tr(reconnectMessageKey(engine.lastError, engine.retries),
+                            [engine.retries]),
                     style: const TextStyle(color: Colors.white),
                   ),
                 ),
                 const SizedBox(width: 8),
+                if (engine.gaveUp && classifyError(engine.lastError ?? '') != ErrorKind.drm)
+                  TextButton(
+                    onPressed: engine.retryNow,
+                    child: Text(tr('common.retry')),
+                  ),
                 TextButton(
                   onPressed: () => showDiagnosticSheet(context),
                   child: Text(tr('diag.run')),

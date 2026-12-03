@@ -105,6 +105,29 @@ ErrorKind classifyError(String e) {
   return ErrorKind.unknown;
 }
 
+/// Delai avant la prochaine tentative, ou null pour arreter.
+///  * DRM : jamais (rien a gagner, et pas de contournement) ;
+///  * acces refuse ou chaine introuvable : 5 essais (ne pas harceler le
+///    fournisseur, qui peut bloquer le compte) ;
+///  * direct : illimite ; film et serie : 4 essais.
+/// Delai croissant : 2, 4, 8, puis 15 secondes au plus.
+Duration? retryDelay(ErrorKind kind, int retries, {required bool live}) {
+  if (kind == ErrorKind.drm) return null;
+  if ((kind == ErrorKind.http403 || kind == ErrorKind.http404) && retries >= 5) return null;
+  if (!live && retries >= 4) return null;
+  final n = retries + 1;
+  return Duration(seconds: n >= 4 ? 15 : 1 << n);
+}
+
+/// Cle du message quand les tentatives automatiques sont arretees.
+String gaveUpMessageKey(String? lastError) =>
+    switch (classifyError(lastError ?? '')) {
+      ErrorKind.drm => 'diag.msgDrm',
+      ErrorKind.http403 => 'diag.stop403',
+      ErrorKind.http404 => 'diag.stop404',
+      _ => 'diag.stopOther',
+    };
+
 /// Cle du message a montrer pendant la reconnexion.
 String reconnectMessageKey(String? lastError, int retries) {
   if (lastError == null) return 'player.reconnecting';

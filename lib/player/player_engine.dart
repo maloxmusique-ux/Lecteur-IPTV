@@ -107,6 +107,7 @@ class PlayerEngine extends ChangeNotifier {
       if (lastError != null && pos > const Duration(seconds: 1)) {
         lastError = null;
         retries = 0;
+        gaveUp = false;
         _retry?.cancel();
         notifyListeners();
       }
@@ -295,6 +296,7 @@ class PlayerEngine extends ChangeNotifier {
     _afChecked = false;
     lastError = null;
     retries = 0;
+    gaveUp = false;
     _retry?.cancel();
     _minLivePos = null;
     _lastPos = Duration.zero;
@@ -347,16 +349,24 @@ class PlayerEngine extends ChangeNotifier {
     _scheduleRetry();
   }
 
+  /// Plus de nouvelle tentative automatique (DRM, acces refuse plusieurs
+  /// fois, film introuvable) : l'ecran propose « Reessayer ».
+  bool gaveUp = false;
+
   void _scheduleRetry() {
     final c = _current;
     if (c == null) return;
-    // Direct : tentatives illimitees. Films : 4 tentatives.
-    if (c.type != ContentType.live && retries >= 4) return;
+    final delay = retryDelay(classifyError(lastError ?? ''), retries,
+        live: c.type == ContentType.live);
+    _retry?.cancel();
+    if (delay == null) {
+      gaveUp = true;
+      notifyListeners();
+      return;
+    }
     retries++;
     notifyListeners();
-    _retry?.cancel();
-    final delay = math.min(15, 1 << math.min(retries, 4));
-    _retry = Timer(Duration(seconds: delay), () {
+    _retry = Timer(delay, () {
       if (_current?.id != c.id) return;
       _open(c, startAt: c.type == ContentType.live ? null : _lastPos);
     });
@@ -536,10 +546,23 @@ class PlayerEngine extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// « Reessayer » apres un abandon des tentatives automatiques.
+  void retryNow() {
+    final c = _current;
+    if (c == null) return;
+    _retry?.cancel();
+    retries = 0;
+    gaveUp = false;
+    lastError = null;
+    notifyListeners();
+    _open(c, startAt: c.type == ContentType.live ? null : _lastPos);
+  }
+
   Future<void> stop() async {
     _reportProgress();
     _retry?.cancel();
     _current = null;
+    gaveUp = false;
     retries = 0;
     lastError = null;
     notifyListeners();
