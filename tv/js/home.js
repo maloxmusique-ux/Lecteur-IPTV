@@ -15,7 +15,8 @@ var Home = (function () {
       if (code) x.setRequestHeader('x-canalix-key', code);
       if (body) x.setRequestHeader('content-type', 'application/json');
       x.onload = function () {
-        if (x.status !== 200) return reject(new Error(String(x.status)));
+        // 401 : code faux ; 429 : trop d'essais depuis cette tele (10 min).
+        if (x.status !== 200) return reject(new Error(x.status === 401 ? 'code' : x.status === 429 ? 'locked' : String(x.status)));
         try { resolve(JSON.parse(x.responseText)); } catch (e) { reject(e); }
       };
       x.onerror = x.ontimeout = function () { reject(new Error('net')); };

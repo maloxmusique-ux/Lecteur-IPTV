@@ -72,6 +72,10 @@ class LicenseInfo {
   /// already_used (deja utilise sur cet appareil), network_limit.
   final String? trialNote;
 
+  /// Appareil suspendu par le serveur (identite copiee sur d'autres
+  /// appareils). L'etat signe est alors « expire ».
+  final bool suspended;
+
   const LicenseInfo({
     required this.status,
     required this.trialEndsAt,
@@ -82,6 +86,7 @@ class LicenseInfo {
     this.payments = const [],
     this.needsOnline = false,
     this.trialNote,
+    this.suspended = false,
   });
 
   LicenseInfo copyWith({LicenseStatus? status, bool? needsOnline}) =>
@@ -95,6 +100,7 @@ class LicenseInfo {
         payments: payments,
         needsOnline: needsOnline ?? this.needsOnline,
         trialNote: trialNote,
+        suspended: suspended,
       );
 
   bool get canPlay => status != LicenseStatus.expired;
@@ -121,6 +127,7 @@ class LicenseInfo {
           Payment.fromJson(p as Map<String, dynamic>),
       ],
       trialNote: j['trialNote'] as String?,
+      suspended: j['suspended'] == true,
     );
   }
 
@@ -132,6 +139,7 @@ class LicenseInfo {
     'autoRenew': autoRenew,
     'source': source,
     'payments': [for (final p in payments) p.toJson()],
+    if (suspended) 'suspended': true,
   };
 }
 
@@ -380,6 +388,8 @@ class LicenseService extends ChangeNotifier {
       source: same ? extra.source : '',
       payments: extra?.payments ?? const [],
       trialNote: extra?.trialNote,
+      // Information seulement : l'acces est deja coupe par l'etat signe.
+      suspended: t.status == 'expired' && (extra?.suspended ?? false),
     );
   }
 

@@ -53,6 +53,8 @@ var License = (function () {
     return {
       status: p.s, trialEndsAt: p.t, plan: p.p, expiresAt: p.e,
       autoRenew: p.r === true, source: same ? j.source : '', payments: (j && j.payments) || [],
+      // Information seulement : l'acces est deja coupe par l'etat signe.
+      suspended: p.s === 'expired' && !!(j && j.suspended),
     };
   }
   /** Reponse du serveur -> etat, a partir de la partie signee. */

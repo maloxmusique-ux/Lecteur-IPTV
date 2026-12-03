@@ -499,7 +499,10 @@
       Home.pair(host, name, code).then(function () {
         toast(t('home.linked', [Home.get().name]), 4000);
         openRecs();
-      }).catch(function () { toast(t('home.badCode'), 5000); });
+      }).catch(function (e) {
+        var m = e && e.message;
+        toast(t(m === 'locked' ? 'home.locked' : m === 'code' ? 'home.wrongCode' : 'home.badCode'), 5000);
+      });
     };
     SpatialNav.focus($('homerec-input'));
     $('homerec-input').focus();
@@ -634,7 +637,7 @@
   function openPaywall() {
     Player.suspend();
     var i = License.info() || {};
-    $('pay-title').textContent = i.configError ? t('pay.buildConfig') : i.needsOnline ? t('pay.offline') : i.status === 'expired' ? (i.plan ? t('pay.subOver') : t('pay.trialOver'))
+    $('pay-title').textContent = i.configError ? t('pay.buildConfig') : i.suspended ? t('pay.suspended') : i.needsOnline ? t('pay.offline') : i.status === 'expired' ? (i.plan ? t('pay.subOver') : t('pay.trialOver'))
       : i.status === 'trial' ? t('pay.trialLeft', [License.trialDaysLeft()]) : t('pay.choose');
     $('plans').innerHTML = PLANS.map(function (p) {
       var per = p[2] ? money(Math.round(p[1] / p[2])) + ' ' + t('plan.per') : t('plan.once');

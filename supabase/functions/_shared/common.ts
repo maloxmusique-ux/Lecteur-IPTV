@@ -139,7 +139,10 @@ export function decideSubscription(sub: Stripe.Subscription, device: string, cur
 }
 
 export async function saveSubscription(sub: Stripe.Subscription, mac?: string) {
-  const device = mac ?? sub.metadata?.mac;
+  // La licence qui porte deja cet abonnement fait foi (transfert par le
+  // portail : les metadonnees Stripe peuvent encore viser l'ancien appareil).
+  const { data: owner } = must(await db.from("licenses").select("mac").eq("stripe_subscription_id", sub.id).maybeSingle());
+  const device = owner?.mac ?? mac ?? sub.metadata?.mac;
   if (!device) return;
   const { data: cur } = must(await db.from("licenses").select("*").eq("mac", device).maybeSingle());
   const row = decideSubscription(sub, device, cur);
@@ -152,42 +155,5 @@ export function planForMonths(months: number): string {
     : months === 6 ? "semiannual" : months === 12 ? "yearly" : "monthly";
 }
 
-/**
- * Donne un acces gratuit a un appareil (code cadeau ou activation par le portail).
- * Une duree s'ajoute a l'acces offert deja en cours. Renvoie une erreur si
- * l'appareil a un abonnement payant qui se renouvelle (a annuler d'abord).
- */
-/** Raison pour laquelle on ne peut pas offrir d'acces (null = possible). */
-export async function grantBlocker(mac: string): Promise<string | null> {
-  const { data: l } = must(await db.from("licenses").select("*").eq("mac", mac).maybeSingle());
-  const active = l && l.status !== "expired" && (l.expires_at === null || new Date(l.expires_at) > new Date());
-  if (active && l.source !== "gift" && l.auto_renew) return "already_subscribed";
-  if (active && l.plan === "lifetime") return "already_lifetime";
-  return null;
-}
-
-export async function grantAccess(mac: string, months: number, note: string | null): Promise<string | null> {
-  const blocked = await grantBlocker(mac);
-  if (blocked) return blocked;
-  const { data: l } = must(await db.from("licenses").select("*").eq("mac", mac).maybeSingle());
-  const now = new Date();
-  const active = l && l.status !== "expired" && (l.expires_at === null || new Date(l.expires_at) > now);
-  let expires: string | null = null;
-  if (months > 0) {
-    const base = active && l.expires_at ? new Date(l.expires_at) : now;
-    base.setMonth(base.getMonth() + months);
-    expires = base.toISOString();
-  }
-  must(await db.from("licenses").upsert({
-    mac,
-    plan: planForMonths(months),
-    status: "active",
-    expires_at: expires,
-    auto_renew: false,
-    source: "gift",
-    stripe_subscription_id: null,
-    note,
-    updated_at: now.toISOString(),
-  }));
-  return null;
-}
+// Les acces offerts (codes, portail) sont donnes par les fonctions SQL
+// redeem_and_grant et admin_grant : une transaction avec verrous.

@@ -63,9 +63,8 @@ class HomeServer extends ChangeNotifier {
   String error = '';
   List<String> addresses = [];
 
-  /// Protection contre les essais de code au hasard.
-  int _fails = 0;
-  DateTime _lockedUntil = DateTime(2000);
+  /// Protection contre les essais de code au hasard (par adresse).
+  final PairingGuard _guard = PairingGuard();
 
   static bool get supported =>
       !kIsWeb && !Platform.isIOS; // Apple coupe les apps en arriere-plan.
@@ -121,6 +120,7 @@ class HomeServer extends ChangeNotifier {
 
   Future<void> newCode() async {
     code = _newCode();
+    _guard.reset();
     await _prefs.setString('home_code', code);
     notifyListeners();
   }
@@ -147,19 +147,8 @@ class HomeServer extends ChangeNotifier {
   }
 
   /// Code de jumelage : seulement dans l'en-tete (jamais dans l'adresse).
-  bool _authorized(HttpRequest req) {
-    final k = req.headers.value('x-canalix-key') ?? '';
-    if (DateTime.now().isBefore(_lockedUntil)) return false;
-    if (HomeAuth.sameText(k, code)) {
-      _fails = 0;
-      return true;
-    }
-    if (++_fails >= 10) {
-      _fails = 0;
-      _lockedUntil = DateTime.now().add(const Duration(minutes: 10));
-    }
-    return false;
-  }
+  String _authorized(HttpRequest req, InternetAddress from) =>
+      _guard.check(from.address, req.headers.value('x-canalix-key') ?? '', code);
 
   Future<void> _handle(HttpRequest req) async {
     final res = req.response;
@@ -195,7 +184,14 @@ class HomeServer extends ChangeNotifier {
         }
         return await _file(req, path.substring(7));
       }
-      if (!_authorized(req)) {
+      final auth = _authorized(req, from);
+      if (auth == 'locked') {
+        // Trop de codes faux depuis cette adresse : 10 min d'attente.
+        res.statusCode = 429;
+        res.headers.set('Retry-After', '${PairingGuard.lockFor.inSeconds}');
+        return await _json(res, {'error': 'locked'});
+      }
+      if (auth != 'ok') {
         res.statusCode = 401;
         return await _json(res, {'error': 'code'});
       }
@@ -504,14 +500,22 @@ class HomeClient extends ChangeNotifier {
   }
 
   /// Verifie le code et retient l'enregistreur.
+  /// Raison du dernier echec de jumelage : code, locked ou offline.
+  String pairError = '';
+
   Future<bool> pair(String host, String name, String code) async {
     try {
       final r = await http.get(Uri.parse('http://$host:$homePort/api/list'),
           headers: {'x-canalix-key': code}).timeout(const Duration(seconds: 6));
-      if (r.statusCode != 200) return false;
+      if (r.statusCode != 200) {
+        pairError = r.statusCode == 429 ? 'locked' : r.statusCode == 401 ? 'code' : 'offline';
+        return false;
+      }
     } catch (_) {
+      pairError = 'offline';
       return false;
     }
+    pairError = '';
     this.host = host;
     this.name = name;
     this.code = code;
@@ -555,9 +559,9 @@ class HomeClient extends ChangeNotifier {
       final r = await http
           .get(Uri.parse('$_base/api/list'), headers: _h)
           .timeout(const Duration(seconds: 6));
-      if (r.statusCode == 401) {
+      if (r.statusCode == 401 || r.statusCode == 429) {
         online = false;
-        error = 'code';
+        error = r.statusCode == 429 ? 'locked' : 'code';
       } else {
         final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
         items = [

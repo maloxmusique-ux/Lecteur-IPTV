@@ -77,7 +77,15 @@ class _HomeRecorderScreenState extends State<HomeRecorderScreen> {
     if (code == null || code.length != 6 || !mounted) return;
     final ok = await client.pair(host, name, code);
     if (!mounted) return;
-    toast(context, ok ? tr('home.paired', [name]) : tr('home.badCode'));
+    toast(
+        context,
+        ok
+            ? tr('home.paired', [name])
+            : tr(switch (client.pairError) {
+                'locked' => 'home.locked',
+                'offline' => 'home.unreachable',
+                _ => 'home.wrongCode',
+              }));
   }
 
   Future<void> _manual() async {
@@ -241,7 +249,9 @@ class _HomeRecorderScreenState extends State<HomeRecorderScreen> {
                     ? tr('home.online')
                     : client.error == 'code'
                         ? tr('home.badCode')
-                        : tr('home.offline')),
+                        : client.error == 'locked'
+                            ? tr('home.locked')
+                            : tr('home.offline')),
                 trailing: TextButton(
                   onPressed: client.forget,
                   child: Text(tr('home.forget')),

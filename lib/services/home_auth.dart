@@ -74,3 +74,62 @@ class HomeAuth {
     }
   }
 }
+
+/// Protection du code de jumelage contre les essais au hasard.
+///
+///  * Par adresse : 10 codes faux = cette adresse bloquee 10 min (les autres
+///    appareils du reseau continuent de fonctionner).
+///  * Plafond global : au-dela de 50 codes faux en 10 min sur tout le reseau
+///    (attaque depuis beaucoup d'adresses), seules les adresses deja
+///    jumelees avec succes restent acceptees pendant 10 min.
+class PairingGuard {
+  PairingGuard({DateTime Function()? clock}) : _now = clock ?? DateTime.now;
+  final DateTime Function() _now;
+
+  static const perAddress = 10;
+  static const global = 50;
+  static const lockFor = Duration(minutes: 10);
+  static const _maxTracked = 1024;
+
+  final Map<String, ({int fails, DateTime since, DateTime? lockedUntil})> _byAddr = {};
+  final Map<String, DateTime> _trusted = {};
+  final List<DateTime> _recentFails = [];
+
+  /// Resultat : 'ok', 'code' (faux) ou 'locked' (trop d'essais, reessayer
+  /// plus tard).
+  String check(String address, String given, String expected) {
+    final now = _now();
+    _recentFails.removeWhere((t) => now.difference(t) > lockFor);
+    final a = _byAddr[address];
+    if (a?.lockedUntil != null && now.isBefore(a!.lockedUntil!)) return 'locked';
+    final trusted = _trusted[address] != null && now.difference(_trusted[address]!) < const Duration(days: 30);
+    if (!trusted && _recentFails.length >= global) return 'locked';
+    if (expected.isNotEmpty && HomeAuth.sameText(given, expected)) {
+      _byAddr.remove(address);
+      _trusted[address] = now;
+      return 'ok';
+    }
+    _recentFails.add(now);
+    var fails = 1;
+    var since = now;
+    if (a != null && now.difference(a.since) < lockFor) {
+      fails = a.fails + 1;
+      since = a.since;
+    }
+    _byAddr[address] = (
+      fails: fails >= perAddress ? 0 : fails,
+      since: since,
+      lockedUntil: fails >= perAddress ? now.add(lockFor) : null,
+    );
+    if (_byAddr.length > _maxTracked) _byAddr.remove(_byAddr.keys.first);
+    if (_trusted.length > _maxTracked) _trusted.remove(_trusted.keys.first);
+    return fails >= perAddress ? 'locked' : 'code';
+  }
+
+  /// Code change : plus personne n'est considere comme jumele.
+  void reset() {
+    _byAddr.clear();
+    _trusted.clear();
+    _recentFails.clear();
+  }
+}

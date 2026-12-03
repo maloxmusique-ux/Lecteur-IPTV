@@ -145,7 +145,10 @@ export function decideSubscription(sub: Stripe.Subscription, device: string, cur
 }
 
 export async function saveSubscription(sub: Stripe.Subscription, mac?: string) {
-  const device = mac ?? sub.metadata?.mac;
+  // La licence qui porte deja cet abonnement fait foi (transfert par le
+  // portail : les metadonnees Stripe peuvent encore viser l'ancien appareil).
+  const { data: owner } = must(await db.from("licenses").select("mac").eq("stripe_subscription_id", sub.id).maybeSingle());
+  const device = owner?.mac ?? mac ?? sub.metadata?.mac;
   if (!device) return;
   const { data: cur } = must(await db.from("licenses").select("*").eq("mac", device).maybeSingle());
   const row = decideSubscription(sub, device, cur);
@@ -158,45 +161,8 @@ export function planForMonths(months: number): string {
     : months === 6 ? "semiannual" : months === 12 ? "yearly" : "monthly";
 }
 
-/**
- * Donne un acces gratuit a un appareil (code cadeau ou activation par le portail).
- * Une duree s'ajoute a l'acces offert deja en cours. Renvoie une erreur si
- * l'appareil a un abonnement payant qui se renouvelle (a annuler d'abord).
- */
-/** Raison pour laquelle on ne peut pas offrir d'acces (null = possible). */
-export async function grantBlocker(mac: string): Promise<string | null> {
-  const { data: l } = must(await db.from("licenses").select("*").eq("mac", mac).maybeSingle());
-  const active = l && l.status !== "expired" && (l.expires_at === null || new Date(l.expires_at) > new Date());
-  if (active && l.source !== "gift" && l.auto_renew) return "already_subscribed";
-  if (active && l.plan === "lifetime") return "already_lifetime";
-  return null;
-}
-
-export async function grantAccess(mac: string, months: number, note: string | null): Promise<string | null> {
-  const blocked = await grantBlocker(mac);
-  if (blocked) return blocked;
-  const { data: l } = must(await db.from("licenses").select("*").eq("mac", mac).maybeSingle());
-  const now = new Date();
-  const active = l && l.status !== "expired" && (l.expires_at === null || new Date(l.expires_at) > now);
-  let expires: string | null = null;
-  if (months > 0) {
-    const base = active && l.expires_at ? new Date(l.expires_at) : now;
-    base.setMonth(base.getMonth() + months);
-    expires = base.toISOString();
-  }
-  must(await db.from("licenses").upsert({
-    mac,
-    plan: planForMonths(months),
-    status: "active",
-    expires_at: expires,
-    auto_renew: false,
-    source: "gift",
-    stripe_subscription_id: null,
-    note,
-    updated_at: now.toISOString(),
-  }));
-  return null;
-}
+// Les acces offerts (codes, portail) sont donnes par les fonctions SQL
+// redeem_and_grant et admin_grant : une transaction avec verrous.
 
 // ---- _shared/security.ts ----
 // Outils de securite partages : empreintes, signature des licences,
@@ -684,6 +650,55 @@ export async function updateStoreState(s: StoreState): Promise<boolean> {
   return true;
 }
 
+// ---- _shared/ratelimit.ts ----
+// Limites de requetes. Regle V3.2 : une erreur de la base n'est JAMAIS une
+// autorisation. Seule la reponse `true` de hit_rate_limit laisse passer.
+
+export type LimitResult = "ok" | "limited" | "unavailable";
+
+/** Appel RPC minimal (le client Supabase, ou un faux dans les tests). */
+export type Rpc = (
+  fn: string,
+  args: Record<string, unknown>,
+) => PromiseLike<{ data: unknown; error: { message?: string } | null }>;
+
+export interface Limit {
+  key: string;
+  limit: number;
+  windowSeconds: number;
+}
+
+/** Verifie toutes les limites, dans l'ordre. "unavailable" des qu'une
+ *  verification echoue (erreur SQL, exception reseau, reponse inattendue) :
+ *  l'appelant refuse alors la requete avec 503. */
+export async function checkLimits(rpc: Rpc, limits: Limit[]): Promise<LimitResult> {
+  for (const l of limits) {
+    let res: { data: unknown; error: { message?: string } | null };
+    try {
+      res = await rpc("hit_rate_limit", { p_key: l.key, p_limit: l.limit, p_window_seconds: l.windowSeconds });
+    } catch (_) {
+      logUnavailable("exception");
+      return "unavailable";
+    }
+    if (res.error) {
+      logUnavailable("erreur SQL");
+      return "unavailable";
+    }
+    if (res.data === false) return "limited";
+    if (res.data !== true) {
+      logUnavailable("reponse inattendue");
+      return "unavailable";
+    }
+  }
+  return "ok";
+}
+
+// Journal sans cle, adresse ni message d'erreur brut (qui peut contenir
+// des details de connexion).
+function logUnavailable(kind: string) {
+  console.error(`limite de requetes indisponible (${kind}) : requete refusee`);
+}
+
 // ---- license/index.ts ----
 // Licence d'un appareil : statut, paiement, annulation, codes, achats des
 // boutiques, suppression. Appelee par l'app avec { action, device, secret, ... }.
@@ -695,6 +710,7 @@ export async function updateStoreState(s: StoreState): Promise<boolean> {
 //    une adresse IP ne cree qu'un nombre limite d'essais par jour ;
 //  - les codes cadeaux sont consommes en une seule operation SQL ;
 //  - les achats Apple / Google sont verifies par le serveur.
+
 
 
 
@@ -735,7 +751,18 @@ async function checkStripePrice(plan: string, priceId: string): Promise<string |
   return err;
 }
 
-async function status(mac: string) {
+/** Reseaux differents permis par 24 h pour une tele (Samsung, LG). */
+const TV_NETWORKS_PER_DAY = Number(Deno.env.get("TV_NETWORKS_PER_DAY") ?? "4");
+
+/** Comparaison a duree constante de deux empreintes hexadecimales. */
+function sameHex(a: string, b: string): boolean {
+  if (typeof a !== "string" || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+async function status(mac: string, suspended = false) {
   const { data: d } = must(await db.from("devices").select("*").eq("mac", mac).single());
   const { data: l } = must(await db.from("licenses").select("*").eq("mac", mac).maybeSingle());
   const { data: pays } = must(await db.from("payments").select("*").eq("mac", mac)
@@ -744,12 +771,15 @@ async function status(mac: string) {
   const paidActive = l && l.status !== "expired" &&
     (l.expires_at === null || new Date(l.expires_at).getTime() > now);
   const inTrial = new Date(d.trial_ends_at).getTime() > now;
-  const st = paidActive ? "active" : (!l && inTrial ? "trial" : "expired");
+  // Appareil suspendu (secret copie) : aucun acces tant que le support n'a
+  // pas leve la suspension ; la licence signee le dit aussi hors ligne.
+  const st = suspended ? "expired" : paidActive ? "active" : (!l && inTrial ? "trial" : "expired");
   const body = {
     status: st,
     trialEndsAt: d.trial_ends_at,
     // Pourquoi l'essai a ete refuse (deja utilise, limite du reseau).
     trialNote: d.trial_note ?? null,
+    suspended,
     plan: l?.plan ?? null,
     expiresAt: l?.expires_at ?? null,
     autoRenew: paidActive ? (l?.auto_renew ?? false) : false,
@@ -777,15 +807,6 @@ async function status(mac: string) {
   return { ...body, token };
 }
 
-/** Requete permise par la limite [key] (n par fenetre de [seconds]) ? */
-async function allowed(key: string, n: number, seconds: number): Promise<boolean> {
-  const { data, error } = await db.rpc("hit_rate_limit", { p_key: key, p_limit: n, p_window_seconds: seconds });
-  if (error) {
-    console.error("limite de requetes indisponible", error.message);
-    return true; // la base est deja en panne : ne pas ajouter un refus
-  }
-  return data === true;
-}
 
 /** Essais par adresse IP : 3 par 24 h, 6 par 30 jours. Au dela, l'appareil
  *  est cree sans essai (raison inscrite) ; il peut acheter ou demander un
@@ -867,10 +888,14 @@ Deno.serve(async (req) => {
     // Limites de requetes (cote base, atomiques) : par adresse, par appareil
     // et au total. L'appareil et le total ne dependent d'aucun en-tete HTTP.
     const ip = await ipHash(req);
-    if (!(await allowed(`lic:ip:${ip}`, 120, 60)) || !(await allowed(`lic:dev:${mac}`, 30, 60)) ||
-      !(await allowed("lic:all", 6000, 60))) {
-      return json({ error: "rate_limited" }, 429);
-    }
+    // Base indisponible : refus explicite (503), jamais d'acces par defaut.
+    const lim = await checkLimits((f, a) => db.rpc(f, a), [
+      { key: `lic:ip:${ip}`, limit: 120, windowSeconds: 60 },
+      { key: `lic:dev:${mac}`, limit: 30, windowSeconds: 60 },
+      { key: "lic:all", limit: 6000, windowSeconds: 60 },
+    ]);
+    if (lim === "unavailable") return json({ error: "rate_limit_unavailable" }, 503);
+    if (lim === "limited") return json({ error: "rate_limited" }, 429);
 
     // Appareil : creation au premier appel, puis verification du secret.
     const hash = await sha256(secret);
@@ -880,10 +905,20 @@ Deno.serve(async (req) => {
       if (!(await register(ip, mac, hash, String(platform ?? "").slice(0, 40), body.hint))) {
         return json({ error: "forbidden" }, 403);
       }
-    } else if (existing.secret_hash !== hash) {
+    } else if (!sameHex(existing.secret_hash, hash)) {
       return json({ error: "forbidden" }, 403);
     } else {
       await db.from("devices").update({ last_seen_at: new Date().toISOString() }).eq("mac", mac);
+    }
+
+    // Reseaux vus par l'appareil : une tele dont le secret est copie sur
+    // d'autres teles apparait sur plusieurs reseaux et est suspendue.
+    if (action !== "delete") {
+      const { data: suspended, error: netErr } = await db.rpc("note_device_network", {
+        p_mac: mac, p_ip_hash: ip, p_max_tv: TV_NETWORKS_PER_DAY,
+      });
+      if (netErr) throw new Error(netErr.message);
+      if (suspended === true) return json(await status(mac, true));
     }
 
     switch (action) {

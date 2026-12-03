@@ -120,6 +120,7 @@ td code{font-size:13px}
       <div class="stat"><b id="s-codesUsed">–</b><span>Codes utilisés</span></div>
       <div class="stat"><b id="s-disputes">–</b><span>Contestations</span></div>
       <div class="stat"><b id="s-trialsRefused30d">–</b><span>Essais refusés (30 j)</span></div>
+      <div class="stat"><b id="s-suspended">–</b><span>Appareils suspendus</span></div>
     </div>
     <p class="muted" id="s-revplat" style="margin:-6px 0 6px"></p>
     <p class="muted" id="s-platforms" style="margin:-6px 0 18px"></p>
@@ -171,7 +172,7 @@ td code{font-size:13px}
     <div class="card">
       <div class="row" style="align-items:center">
         <h2 style="flex:3">Appareils</h2>
-        <select id="d-filter" style="flex:1"><option value="">Tous</option><option value="paid">Payants</option><option value="gift">Offerts</option><option value="expired">Expirés</option></select>
+        <select id="d-filter" style="flex:1"><option value="">Tous</option><option value="paid">Payants</option><option value="gift">Offerts</option><option value="expired">Expirés</option><option value="suspended">Suspendus</option></select>
         <input id="d-search" placeholder="Chercher un identifiant d'appareil" style="flex:2">
       </div>
       <div class="scroll"><table>
@@ -265,6 +266,7 @@ async function api(action, body = {}) {
 const D = { codes: [], devices: [
   { mac: "02:4F:A1:9C:33:10", platform: "windows", installed_at: new Date(Date.now() - 864e5 * 20).toISOString(), trial_ends_at: new Date(Date.now() - 864e5 * 13).toISOString(), plan: "yearly", status: "active", expires_at: new Date(Date.now() + 864e5 * 345).toISOString(), auto_renew: true, source: "stripe", note: null, total_paid: 19.99 },
   { mac: "0A:11:7E:52:C8:D4", platform: "android", installed_at: new Date(Date.now() - 864e5 * 3).toISOString(), trial_ends_at: new Date(Date.now() + 864e5 * 4).toISOString(), plan: null, status: null, expires_at: null, auto_renew: false, source: null, note: null, total_paid: 0 },
+  { mac: "5C:3E:90:11:AB:07", platform: "tizen", installed_at: new Date(Date.now() - 864e5 * 9).toISOString(), trial_ends_at: new Date(Date.now() - 864e5 * 2).toISOString(), suspended_at: new Date(Date.now() - 36e5).toISOString(), networks_24h: 6, plan: "monthly", status: "active", expires_at: new Date(Date.now() + 864e5 * 20).toISOString(), auto_renew: true, source: "stripe", note: null, total_paid: 2.99 },
 ] };
 function demo(action, b) {
   const A = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -274,6 +276,7 @@ function demo(action, b) {
     case "payments": return { payments: [] };
     case "logout": return { ok: true };
     case "transfer": return { ok: true };
+    case "unsuspend": { const d = D.devices.find((x) => x.mac === b.mac); if (d) d.suspended_at = null; return { ok: true }; }
     case "audit": return { entries: [] };
     case "codeUses": return { uses: [] };
     case "history": {
@@ -283,7 +286,7 @@ function demo(action, b) {
     }
     case "stats": {
       const act = D.devices.filter((d) => d.status === "active");
-      return { devices: D.devices.length, trials: 1, active: act.length, paying: act.filter((d) => d.source === "stripe").length, gifted: act.filter((d) => d.source === "gift").length, lifetime: 0, expired: 0, platforms: { windows: 1, android: 1 }, revenueMonth: 1999, revenueYear: 1999, revenueTotal: 1999, revenueLifetime: 0, refunds: 0, devicesActive30d: 2, codesUsed: 1, disputes: 0, trialsRefused30d: 0, revenueByPlatform: { android: 1999 } };
+      return { devices: D.devices.length, trials: 1, active: act.length, paying: act.filter((d) => d.source === "stripe").length, gifted: act.filter((d) => d.source === "gift").length, lifetime: 0, expired: 0, platforms: { windows: 1, android: 1 }, revenueMonth: 1999, revenueYear: 1999, revenueTotal: 1999, revenueLifetime: 0, refunds: 0, devicesActive30d: 2, codesUsed: 1, disputes: 0, trialsRefused30d: 0, suspended: 0, revenueByPlatform: { android: 1999 } };
     }
     case "createCodes": {
       const out = [];
@@ -337,7 +340,7 @@ async function login(demoMode) {
 async function refresh() {
   try {
     const s = await api("stats");
-    for (const k of ["devices", "trials", "active", "paying", "lifetime", "gifted", "expired", "devicesActive30d", "codesUsed", "disputes", "trialsRefused30d"]) $("s-" + k).textContent = s[k] ?? 0;
+    for (const k of ["devices", "trials", "active", "paying", "lifetime", "gifted", "expired", "devicesActive30d", "codesUsed", "disputes", "trialsRefused30d", "suspended"]) $("s-" + k).textContent = s[k] ?? 0;
     $("s-revplat").textContent = "Revenus Stripe par système : " + (Object.entries(s.revenueByPlatform || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${money(v)}`).join(" · ") || "aucun");
     $("s-month").textContent = money(s.revenueMonth);
     $("s-year").textContent = money(s.revenueYear ?? 0);
@@ -353,6 +356,7 @@ async function refresh() {
 }
 
 function stateTag(d) {
+  if (d.suspended_at) return `<span class="tag t-bad" title="${d.networks_24h || 0} réseau(x) en 24 h">Suspendu</span>`;
   const now = Date.now();
   const active = d.status && d.status !== "expired" && (!d.expires_at || new Date(d.expires_at) > now);
   if (active && d.source === "gift") return '<span class="tag t-gift">Offert</span>';
@@ -384,6 +388,7 @@ async function loadDevices() {
     <td>${d.plan === "lifetime" && d.status === "active" ? "À vie" : day(d.expires_at)}</td>
     <td>${d.total_paid ? money(d.total_paid * 100) : ""}</td><td class="muted">${esc(d.note)}</td>
     <td style="white-space:nowrap"><button class="ghost small" data-hist="${esc(d.mac)}">Historique</button>
+      ${d.suspended_at ? `<button class="small" data-unsuspend="${esc(d.mac)}">Lever la suspension</button>` : ""}
       ${(d.source === "gift" || d.source === "stripe") && d.status !== "expired" ? `<button class="danger small" data-revoke="${esc(d.mac)}" data-src="${esc(d.source)}">Retirer</button>` : `<button class="ghost small" data-use="${esc(d.mac)}">Activer</button>`}</td>
   </tr>`).join("") : '<tr><td colspan="9" class="muted">Aucun appareil.</td></tr>';
 }
@@ -398,7 +403,7 @@ async function loadCodes() {
 }
 
 const SRC = { stripe: "Stripe", apple: "App Store", google: "Google Play", gift: "Offert" };
-const ACT = { transfer: "Licence transférée", login: "Connexion", logout: "Déconnexion de toutes les sessions", createCodes: "Codes créés", disableCode: "Code désactivé", grant: "Accès offert", revoke: "Accès retiré", setExpiry: "Date changée" };
+const ACT = { suspend: "Appareil suspendu (copie probable)", unsuspend: "Suspension levée", transfer_stripe_pending: "Transfert : Stripe à mettre à jour", transfer: "Licence transférée", login: "Connexion", logout: "Déconnexion de toutes les sessions", createCodes: "Codes créés", disableCode: "Code désactivé", grant: "Accès offert", revoke: "Accès retiré", setExpiry: "Date changée" };
 
 async function loadPayments() {
   const { payments, total = payments.length, size = 50 } = await api("payments", { page: PAGE.payments });
@@ -422,6 +427,7 @@ async function showHistory(mac) {
   const l = h.license;
   const rows = [];
   if (h.device) rows.push(`<p>Système : ${esc(h.device.platform)} · installé le ${day(h.device.created_at)} · vu le ${day(h.device.last_seen_at)} · essai jusqu'au ${day(h.device.trial_ends_at)}</p>`);
+  if (h.device && h.device.suspended_at) rows.push(`<p style="color:var(--bad)">Suspendu le ${day(h.device.suspended_at)} : identifiant vu sur trop de réseaux en 24 h (copie probable). Lève la suspension seulement après avoir vérifié avec le client. <button class="small" data-unsuspend="${esc(mac)}">Lever la suspension</button></p>`);
   if (l) rows.push(`<p>Licence : ${esc(SRC[l.source] || l.source)} · ${esc(PLAN[l.plan] || l.plan)} · ${esc(l.status)} · ${l.expires_at ? "jusqu'au " + day(l.expires_at) : "sans date de fin"}${l.auto_renew ? " · se renouvelle" : ""}${l.note ? " · " + esc(l.note) : ""}</p>`);
   if (l && (l.source === "gift" || l.source === "stripe")) rows.push(`<div class="row"><div><label>Transférer la licence vers un nouvel appareil (client qui change d'appareil)</label><input id="h-to" placeholder="XX:XX:XX:XX:XX:XX" maxlength="17" style="font-family:ui-monospace,monospace"></div><div style="flex:0"><button class="small" data-transfer="${esc(mac)}">Transférer</button></div></div>`);
   if (l && l.source === "gift") rows.push(`<div class="row"><div><label>Nouvelle date de fin</label><input type="date" id="h-date"></div><div style="flex:0"><button class="small" data-setdate="${esc(mac)}">Changer</button></div></div>`);
@@ -478,8 +484,16 @@ $("b-grant").onclick = async () => {
   } catch (e) { msg("m-grant", e.message, false); }
 };
 
+// Un bouton ne peut pas lancer deux fois la meme action (double clic).
 document.addEventListener("click", async (e) => {
   const t = e.target;
+  if (t.tagName !== "BUTTON" || !Object.keys(t.dataset).length) return;
+  if (t.dataset.busy) return;
+  t.dataset.busy = "1"; t.disabled = true;
+  try { await onAction(t); } finally { delete t.dataset.busy; t.disabled = false; }
+});
+
+async function onAction(t) {
   if (t.dataset.copy) {
     await navigator.clipboard.writeText(t.dataset.copy).catch(() => {});
     const old = t.textContent; t.textContent = "Copié ✓"; setTimeout(() => (t.textContent = old), 1200);
@@ -499,7 +513,11 @@ document.addEventListener("click", async (e) => {
     const to = $("h-to").value.trim().toUpperCase();
     if (!/^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/.test(to)) return alert("Identifiant du nouvel appareil invalide.");
     if (!confirm(`Transférer la licence de ${t.dataset.transfer} vers ${to} ? L'ancien appareil perdra l'accès.`)) return;
-    try { await api("transfer", { from: t.dataset.transfer, to }); await showHistory(to); refresh(); } catch (e) { alert(e.message); }
+    try {
+      const r = await api("transfer", { from: t.dataset.transfer, to });
+      if (r && r.warning) alert(r.warning);
+      await showHistory(to); refresh();
+    } catch (e) { alert(e.message); }
   } else if (t.dataset.hist) {
     try { await showHistory(t.dataset.hist); } catch (e) { alert(e.message); }
   } else if (t.dataset.setdate) {
@@ -511,8 +529,11 @@ document.addEventListener("click", async (e) => {
     alert(uses.length ? uses.map((u) => `${u.mac} · ${day(u.created_at)}`).join("\n") : "Personne pour l'instant.");
   } else if (t.dataset.use) {
     $("g-mac").value = t.dataset.use; $("g-mac").scrollIntoView({ behavior: "smooth", block: "center" }); $("g-mac").focus();
+  } else if (t.dataset.unsuspend) {
+    if (!confirm(`Lever la suspension de ${t.dataset.unsuspend} ? Fais-le seulement si le client a confirmé qu'il n'utilise qu'une seule télé.`)) return;
+    try { await api("unsuspend", { mac: t.dataset.unsuspend }); await showHistory(t.dataset.unsuspend); refresh(); } catch (e) { alert(e.message); }
   }
-});
+}
 
 let searchTimer;
 $("d-filter").addEventListener("change", () => { PAGE.devices = 0; loadDevices(); });

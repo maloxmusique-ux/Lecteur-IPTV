@@ -8,7 +8,7 @@
 //  - session signee de 12 h : le mot de passe n'est envoye qu'a la connexion ;
 //  - chaque action qui modifie quelque chose est inscrite au journal ;
 //  - aucune cle secrete dans le portail (il ne connait que la cle publique).
-import { cors, db, grantAccess, json, must, sha256, stripe } from "../_shared/common.ts";
+import { cors, db, json, must, sha256, stripe } from "../_shared/common.ts";
 import { checkSession, ipHash, newSession, totpStep } from "../_shared/security.ts";
 import { checkLimits } from "../_shared/ratelimit.ts";
 
@@ -54,9 +54,6 @@ function paging(body: Record<string, unknown>) {
   const page = Math.max(0, Math.floor(Number(body.page ?? 0)) || 0);
   return { from: page * size, to: page * size + size - 1, page, size };
 }
-
-const isActive = (l: { status: string | null; expires_at: string | null } | null, now = Date.now()) =>
-  !!l && !!l.status && l.status !== "expired" && (l.expires_at === null || new Date(l.expires_at).getTime() > now);
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -137,20 +134,21 @@ Deno.serve(async (req) => {
 
       case "stats": {
         // Calcule par la base (vues admin_*) : rien n'est charge en entier.
-        const [st, rev, plat, revPlat] = await Promise.all([
+        const [st, rev, plat, revPlat, susp] = await Promise.all([
           db.from("admin_stats").select("*").single(),
           db.from("admin_revenue").select("*").single(),
           db.from("admin_platforms").select("*"),
           db.from("admin_revenue_platform").select("*"),
+          db.from("devices").select("mac", { count: "exact", head: true }).not("suspended_at", "is", null),
         ]);
-        for (const x of [st, rev, plat, revPlat]) must(x);
+        for (const x of [st, rev, plat, revPlat, susp]) must(x);
         const n = (v: unknown) => Number(v ?? 0);
         const s0 = st.data!, r0 = rev.data!;
         return json({
           devices: n(s0.devices), devicesActive30d: n(s0.devices_active_30d), trials: n(s0.trials),
           active: n(s0.active), paying: n(s0.paying), gifted: n(s0.gifted), lifetime: n(s0.lifetime),
           renewing: n(s0.renewing), expired: n(s0.expired), codesUsed: n(s0.codes_used),
-          disputes: n(s0.disputes), trialsRefused30d: n(s0.trials_refused_30d),
+          disputes: n(s0.disputes), trialsRefused30d: n(s0.trials_refused_30d), suspended: n(susp.count),
           platforms: Object.fromEntries((plat.data ?? []).map((p) => [p.platform, n(p.devices)])),
           revenueByPlatform: Object.fromEntries((revPlat.data ?? []).map((p) => [p.platform, n(p.cents)])),
           revenueMonth: n(r0.month), revenueYear: n(r0.year), revenueTotal: n(r0.total),
@@ -203,10 +201,17 @@ Deno.serve(async (req) => {
         const months = Number(body.months);
         if (!DURATIONS.includes(months)) return json({ error: "Durée invalide" }, 400);
         const note = String(body.note ?? "").slice(0, 200) || "Activé par le portail";
-        const err = await grantAccess(mac, months, note);
-        if (err === "already_subscribed") return json({ error: "Cet appareil a un abonnement payant actif." }, 400);
-        if (err === "already_lifetime") return json({ error: "Cet appareil a déjà un accès à vie." }, 400);
-        await audit("grant", mac, { months, note });
+        // Une transaction SQL : verrous, cumul des durees, refus d'un acces
+        // payant ou a vie, journal ecrit seulement si l'activation l'est.
+        const { error } = await db.rpc("admin_grant", { p_mac: mac, p_months: months, p_note: note, p_ip_hash: ip });
+        if (error) {
+          const m = error.message ?? "";
+          if (m.includes("already_subscribed")) return json({ error: "Cet appareil a un accès payant actif (il n'est jamais remplacé)." }, 409);
+          if (m.includes("already_lifetime")) return json({ error: "Cet appareil a déjà un accès à vie." }, 409);
+          if (m.includes("unknown_device")) return json({ error: "Appareil inconnu." }, 404);
+          if (m.includes("bad_duration")) return json({ error: "Durée invalide" }, 400);
+          throw new Error(m);
+        }
         return json({ ok: true });
       }
 
@@ -252,11 +257,12 @@ Deno.serve(async (req) => {
         const q = String(body.search ?? "").toUpperCase().replace(/[^0-9A-F:]/g, "").slice(0, 17);
         const filter = String(body.filter ?? "");
         const { from, to, page, size } = paging(body);
-        let query = db.from("dashboard").select("*", { count: "exact" }).order("installed_at", { ascending: false }).range(from, to);
+        let query = db.from("admin_devices").select("*", { count: "exact" }).order("installed_at", { ascending: false }).range(from, to);
         if (q) query = query.ilike("mac", `%${q}%`);
         if (filter === "gift") query = query.eq("source", "gift");
         if (filter === "paid") query = query.in("source", ["stripe", "apple", "google"]);
         if (filter === "expired") query = query.eq("status", "expired");
+        if (filter === "suspended") query = query.not("suspended_at", "is", null);
         const { data, count } = must(await query);
         return json({ devices: data ?? [], total: count ?? 0, page, size });
       }
@@ -265,7 +271,7 @@ Deno.serve(async (req) => {
         const mac = String(body.mac ?? "").toUpperCase().trim();
         if (!MAC.test(mac)) return json({ error: "Identifiant d'appareil invalide" }, 400);
         const [d, l, p, r, s, a] = await Promise.all([
-          db.from("devices").select("mac, platform, created_at, last_seen_at, trial_ends_at").eq("mac", mac).maybeSingle(),
+          db.from("devices").select("mac, platform, created_at, last_seen_at, trial_ends_at, suspended_at, suspend_reason").eq("mac", mac).maybeSingle(),
           db.from("licenses").select("plan, status, expires_at, auto_renew, source, note, updated_at, paid_through").eq("mac", mac).maybeSingle(),
           db.from("payments").select("id, plan, amount_cents, currency, created_at").eq("mac", mac).order("created_at", { ascending: false }),
           db.from("redemptions").select("code, created_at").eq("mac", mac),
@@ -285,26 +291,41 @@ Deno.serve(async (req) => {
         const from = String(body.from ?? "").toUpperCase().trim();
         const to = String(body.to ?? "").toUpperCase().trim();
         if (!MAC.test(from) || !MAC.test(to) || from === to) return json({ error: "Identifiants invalides" }, 400);
-        const { data: dst } = must(await db.from("devices").select("mac").eq("mac", to).maybeSingle());
-        if (!dst) return json({ error: "Nouvel appareil inconnu : ouvre d'abord l'app dessus, connecté à Internet." }, 404);
-        const { data: l } = must(await db.from("licenses").select("*").eq("mac", from).maybeSingle());
-        if (!l) return json({ error: "Aucune licence sur l'ancien appareil" }, 404);
-        if (l.source === "apple" || l.source === "google") {
-          return json({ error: "Achat de boutique : il suffit de « Restaurer mes achats » sur le nouvel appareil." }, 400);
+        // Une transaction SQL (verrous dans un ordre fixe) : jamais de licence
+        // perdue ni dupliquee, meme avec deux transferts simultanes.
+        const { data: moved, error } = await db.rpc("admin_transfer", { p_from: from, p_to: to, p_ip_hash: ip });
+        if (error) {
+          const m = error.message ?? "";
+          if (m.includes("unknown_device")) return json({ error: "Appareil inconnu : ouvre d'abord l'app sur le nouvel appareil, connecté à Internet." }, 404);
+          if (m.includes("no_license")) return json({ error: "Aucune licence sur l'ancien appareil" }, 404);
+          if (m.includes("store_purchase")) return json({ error: "Achat de boutique : il suffit de « Restaurer mes achats » sur le nouvel appareil." }, 400);
+          if (m.includes("target_active")) return json({ error: "Le nouvel appareil a déjà un accès actif." }, 409);
+          throw new Error(m);
         }
-        const { data: cur } = must(await db.from("licenses").select("status, expires_at").eq("mac", to).maybeSingle());
-        if (cur && isActive(cur)) return json({ error: "Le nouvel appareil a déjà un accès actif." }, 400);
-        if (l.stripe_subscription_id) {
-          // Les prochains renouvellements doivent viser le nouvel appareil.
-          await stripe.subscriptions.update(l.stripe_subscription_id, { metadata: { mac: to, plan: l.plan } });
+        // Renouvellements Stripe : le webhook retrouve la licence par
+        // l'identifiant d'abonnement ; la mise a jour des metadonnees n'est
+        // qu'un complement (son echec ne perd rien).
+        let stripeNote: string | null = null;
+        const subId = (moved as { stripe_subscription_id?: string | null })?.stripe_subscription_id;
+        if (subId) {
+          try {
+            await stripe.subscriptions.update(subId, { metadata: { mac: to, plan: String((moved as { plan?: string }).plan ?? "") } });
+          } catch (_) {
+            stripeNote = "Licence transférée. Stripe n'a pas répondu pour noter le nouvel appareil : les renouvellements seront quand même rattachés à la bonne licence.";
+            await audit("transfer_stripe_pending", to, { from });
+          }
         }
-        // Une seule instruction (changement de cle) : jamais de licence perdue
-        // ni dupliquee. Une ancienne licence expiree du nouvel appareil est remplacee.
-        if (cur) must(await db.from("licenses").delete().eq("mac", to));
-        must(await db.from("licenses").update({ mac: to, note: `Transfere depuis ${from}`, updated_at: new Date().toISOString() })
-          .eq("mac", from));
-        await audit("transfer", to, { from, plan: l.plan, source: l.source });
-        await audit("transfer", from, { to });
+        return json({ ok: true, warning: stripeNote });
+      }
+
+      case "unsuspend": {
+        const mac = String(body.mac ?? "").toUpperCase().trim();
+        if (!MAC.test(mac)) return json({ error: "Identifiant d'appareil invalide" }, 400);
+        const { error } = await db.rpc("admin_unsuspend", { p_mac: mac, p_ip_hash: ip });
+        if (error) {
+          if ((error.message ?? "").includes("unknown_device")) return json({ error: "Appareil inconnu." }, 404);
+          throw new Error(error.message);
+        }
         return json({ ok: true });
       }
 

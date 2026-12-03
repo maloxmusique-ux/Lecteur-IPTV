@@ -52,7 +52,18 @@ async function checkStripePrice(plan: string, priceId: string): Promise<string |
   return err;
 }
 
-async function status(mac: string) {
+/** Reseaux differents permis par 24 h pour une tele (Samsung, LG). */
+const TV_NETWORKS_PER_DAY = Number(Deno.env.get("TV_NETWORKS_PER_DAY") ?? "4");
+
+/** Comparaison a duree constante de deux empreintes hexadecimales. */
+function sameHex(a: string, b: string): boolean {
+  if (typeof a !== "string" || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+async function status(mac: string, suspended = false) {
   const { data: d } = must(await db.from("devices").select("*").eq("mac", mac).single());
   const { data: l } = must(await db.from("licenses").select("*").eq("mac", mac).maybeSingle());
   const { data: pays } = must(await db.from("payments").select("*").eq("mac", mac)
@@ -61,12 +72,15 @@ async function status(mac: string) {
   const paidActive = l && l.status !== "expired" &&
     (l.expires_at === null || new Date(l.expires_at).getTime() > now);
   const inTrial = new Date(d.trial_ends_at).getTime() > now;
-  const st = paidActive ? "active" : (!l && inTrial ? "trial" : "expired");
+  // Appareil suspendu (secret copie) : aucun acces tant que le support n'a
+  // pas leve la suspension ; la licence signee le dit aussi hors ligne.
+  const st = suspended ? "expired" : paidActive ? "active" : (!l && inTrial ? "trial" : "expired");
   const body = {
     status: st,
     trialEndsAt: d.trial_ends_at,
     // Pourquoi l'essai a ete refuse (deja utilise, limite du reseau).
     trialNote: d.trial_note ?? null,
+    suspended,
     plan: l?.plan ?? null,
     expiresAt: l?.expires_at ?? null,
     autoRenew: paidActive ? (l?.auto_renew ?? false) : false,
@@ -192,10 +206,20 @@ Deno.serve(async (req) => {
       if (!(await register(ip, mac, hash, String(platform ?? "").slice(0, 40), body.hint))) {
         return json({ error: "forbidden" }, 403);
       }
-    } else if (existing.secret_hash !== hash) {
+    } else if (!sameHex(existing.secret_hash, hash)) {
       return json({ error: "forbidden" }, 403);
     } else {
       await db.from("devices").update({ last_seen_at: new Date().toISOString() }).eq("mac", mac);
+    }
+
+    // Reseaux vus par l'appareil : une tele dont le secret est copie sur
+    // d'autres teles apparait sur plusieurs reseaux et est suspendue.
+    if (action !== "delete") {
+      const { data: suspended, error: netErr } = await db.rpc("note_device_network", {
+        p_mac: mac, p_ip_hash: ip, p_max_tv: TV_NETWORKS_PER_DAY,
+      });
+      if (netErr) throw new Error(netErr.message);
+      if (suspended === true) return json(await status(mac, true));
     }
 
     switch (action) {

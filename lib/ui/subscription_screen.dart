@@ -155,6 +155,11 @@ class _PaywallScreenState extends State<PaywallScreen> {
                   Text(tr(info.trialNote == 'network_limit' ? 'pay.trialNetwork' : 'pay.trialUsed'),
                       style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                 ],
+                if (info.suspended) ...[
+                  const SizedBox(height: 8),
+                  Text(tr('pay.suspended'),
+                      style: theme.textTheme.bodyMedium?.copyWith(color: Colors.redAccent)),
+                ],
                 if (lic.identityStorage == IdentityStorage.memoryOnly) ...[
                   const SizedBox(height: 8),
                   Text(tr('pay.insecureStorage'),
