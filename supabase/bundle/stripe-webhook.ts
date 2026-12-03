@@ -28,6 +28,12 @@ export const PLANS: Record<string, { months: number }> = {
   lifetime: { months: 0 },
 };
 
+/** Prix annonces dans l'app (cents, dollars canadiens). Ne pas modifier
+ *  sans changer aussi lib/config/brand.dart (Plan) et les boutiques. */
+export const PLAN_CENTS: Record<string, number> = {
+  monthly: 299, quarterly: 799, semiannual: 1299, yearly: 1999, lifetime: 3999,
+};
+
 /** Identifiant Stripe du prix d'un forfait (variables STRIPE_PRICE_MONTHLY...). */
 export function priceFor(plan: string): string | undefined {
   return Deno.env.get(`STRIPE_PRICE_${plan.toUpperCase()}`) ?? undefined;
@@ -53,6 +59,24 @@ export function json(body: unknown, status = 200): Response {
 }
 
 /** Fin de periode d'un abonnement (compatible anciennes et nouvelles API). */
+export function periodStart(sub: Stripe.Subscription): string | null {
+  // deno-lint-ignore no-explicit-any
+  const s = sub as any;
+  const start = s.current_period_start ?? s.items?.data?.[0]?.current_period_start;
+  return start ? new Date(start * 1000).toISOString() : null;
+}
+
+/** Fin d'acces d'un abonnement en retard de paiement : 3 jours apres la fin
+ *  de la periode payee. Sans date payee connue, la periode impayee commence
+ *  a current_period_start (= fin de la derniere periode payee) : la grace ne
+ *  se recalcule donc pas a chaque relance de Stripe. */
+export function graceEnd(paidThrough: string | null, unpaidStart: string | null, now = Date.now()): string {
+  const base = paidThrough ? new Date(paidThrough).getTime()
+    : unpaidStart ? new Date(unpaidStart).getTime()
+    : now;
+  return new Date(base + GRACE_DAYS * 86400000).toISOString();
+}
+
 export function periodEnd(sub: Stripe.Subscription): string | null {
   // deno-lint-ignore no-explicit-any
   const s = sub as any;
@@ -90,8 +114,7 @@ export async function saveSubscription(sub: Stripe.Subscription, mac?: string) {
   const alive = ["active", "trialing", "past_due"].includes(sub.status);
   let expires = periodEnd(sub);
   if (sub.status === "past_due") {
-    const paid = cur?.paid_through ? new Date(cur.paid_through) : new Date();
-    const limit = new Date(paid.getTime() + GRACE_DAYS * 86400000).toISOString();
+    const limit = graceEnd(cur?.paid_through ?? null, periodStart(sub));
     if (!expires || limit < expires) expires = limit;
   }
   must(await db.from("licenses").upsert({
@@ -99,7 +122,7 @@ export async function saveSubscription(sub: Stripe.Subscription, mac?: string) {
     plan,
     status: alive ? (sub.cancel_at_period_end ? "canceled" : "active") : "expired",
     expires_at: alive ? expires : (expires ?? new Date().toISOString()),
-    paid_through: sub.status === "past_due" ? (cur?.paid_through ?? null) : periodEnd(sub),
+    paid_through: sub.status === "past_due" ? (cur?.paid_through ?? periodStart(sub)) : periodEnd(sub),
     auto_renew: alive && !sub.cancel_at_period_end,
     source: "stripe",
     stripe_customer_id: typeof sub.customer === "string" ? sub.customer : sub.customer?.id,
@@ -160,7 +183,8 @@ export async function grantAccess(mac: string, months: number, note: string | nu
 //
 // Securite (V2) :
 //  - signature Stripe obligatoire (STRIPE_WEBHOOK_SECRET) ;
-//  - chaque evenement n'agit qu'une fois (table stripe_events) ;
+//  - chaque evenement n'agit qu'une fois (table stripe_events, reservee
+//    avant le traitement, liberee en cas d'erreur) ;
 //  - l'acces a vie n'est donne que si le paiement est reellement encaisse
 //    (payment_status = paid, ou evenement async_payment_succeeded) ;
 //  - un remboursement complet ou une contestation retire l'acces paye ;
@@ -270,9 +294,14 @@ Deno.serve(async (req) => {
     return new Response("bad signature", { status: 400 });
   }
 
-  // Deja traite ? (Stripe renvoie parfois le meme evenement.)
-  const { data: seen } = await db.from("stripe_events").select("id").eq("id", event.id).maybeSingle();
-  if (seen) return new Response("ok (duplicate)");
+  // Reserve l'evenement AVANT de le traiter : deux livraisons simultanees du
+  // meme evenement ne peuvent pas passer toutes les deux (cle primaire).
+  const { error: dup } = await db.from("stripe_events").insert({ id: event.id, type: event.type });
+  if (dup) {
+    if (dup.code === "23505") return new Response("ok (duplicate)");
+    console.error(dup);
+    return new Response("error", { status: 500 });
+  }
 
   try {
     switch (event.type) {
@@ -373,9 +402,10 @@ Deno.serve(async (req) => {
         break;
       }
     }
-    must(await db.from("stripe_events").insert({ id: event.id, type: event.type }));
   } catch (e) {
     console.error(e);
+    // Echec : l'evenement est libere pour que Stripe le renvoie.
+    await db.from("stripe_events").delete().eq("id", event.id);
     return new Response("error", { status: 500 });
   }
   return new Response("ok");

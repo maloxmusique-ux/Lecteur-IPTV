@@ -149,14 +149,28 @@ class LicenseService extends ChangeNotifier {
   );
   static DateTime clockNow() => _clock.now();
 
-  /// Licences signees verifiees (cle publique presente et serveur reel).
-  static bool get _signed => Brand.licensePubKey.isNotEmpty && !Brand.testMode;
+  /// [client], [pubKeys] et [api] ne servent qu'aux tests.
+  LicenseService({http.Client? client, List<String>? pubKeys, String? api})
+      : _http = client ?? http.Client(),
+        _pubKeys = pubKeys ?? Brand.licensePubKeys,
+        _api = api ?? Brand.licenseApi;
+
+  final http.Client _http;
+  final List<String> _pubKeys;
+  final String _api;
+
+  /// Hors mode test, TOUTE licence doit etre signee par le serveur : il n'y
+  /// a aucun chemin ou une reponse ou un cache non signe donne un acces.
+  bool get _signed => !Brand.testMode;
+
+  /// Version compilee sans cle publique : aucun acces possible (jamais de
+  /// verification desactivee en silence).
+  bool get misconfigured => !Brand.testMode && _pubKeys.isEmpty;
 
   late SharedPreferences _prefs;
 
-  /// Derniere licence signee valide et heure (protegee) de sa verification.
+  /// Derniere licence signee valide.
   LicenseToken? _token;
-  DateTime? _verifiedAt;
   late String mac;
   late String _secret;
 
@@ -193,8 +207,6 @@ class LicenseService extends ChangeNotifier {
     _clock = TrustedClock(
       DateTime.fromMillisecondsSinceEpoch(_prefs.getInt('license_clock') ?? 0),
     );
-    final v = _prefs.getInt('license_verified');
-    _verifiedAt = v == null ? null : DateTime.fromMillisecondsSinceEpoch(v);
     LicenseInfo? cachedInfo;
     final cached = _prefs.getString('license_cache');
     if (cached != null) {
@@ -204,13 +216,14 @@ class LicenseService extends ChangeNotifier {
         );
       } catch (_) {}
     }
-    if (_signed) {
+    if (misconfigured) {
+      error = 'build_config';
+      info = LicenseInfo(status: LicenseStatus.expired, trialEndsAt: DateTime.now());
+    } else if (_signed) {
       // Seule la licence signee fait foi ; le cache ne sert qu'aux details
       // (recus, renouvellement).
       final t = _prefs.getString('license_token');
-      _token = t == null
-          ? null
-          : await LicenseToken.verify(t, Brand.licensePubKey, mac);
+      _token = t == null ? null : await LicenseToken.verify(t, _pubKeys, mac);
       if (_token != null) {
         info = _fromToken(_token!, cachedInfo);
       } else {
@@ -227,6 +240,7 @@ class LicenseService extends ChangeNotifier {
       }
       info = _storeMerge(_recompute(info));
     } else if (cachedInfo != null) {
+      // Mode test seulement.
       info = _recompute(cachedInfo);
     }
     if (_store != null) {
@@ -289,11 +303,10 @@ class LicenseService extends ChangeNotifier {
     // Le serveur a verifie l'achat aupres d'Apple / Google : sa reponse fait foi.
     if (!Brand.testMode && i.status == LicenseStatus.active) return i;
     final plan = st.entitled;
-    // Achat local pas encore confirme par le serveur : on ne le croit que si
-    // le serveur ne peut pas le verifier (boutique pas encore configuree
-    // cote serveur) ou s'il est injoignable depuis peu.
-    final trustLocal = Brand.testMode || _storeUnverifiable;
-    if (plan != null && trustLocal) {
+    // Un achat declare par l'appareil n'est jamais cru tel quel : il faut la
+    // reponse signee du serveur, qui l'a verifie aupres d'Apple ou Google.
+    // (Mode test seulement : achats simules.)
+    if (plan != null && Brand.testMode) {
       return LicenseInfo(
         status: LicenseStatus.active,
         trialEndsAt: i.trialEndsAt,
@@ -304,6 +317,7 @@ class LicenseService extends ChangeNotifier {
       );
     }
     if (i.status == LicenseStatus.active && i.source == 'gift') return i;
+    if (i.needsOnline) return i;
     return LicenseInfo(
       status: LicenseStatus.expired,
       trialEndsAt: DateTime.now(),
@@ -314,11 +328,14 @@ class LicenseService extends ChangeNotifier {
   /// Statut recalcule localement (fin d'essai ou d'abonnement sans reseau).
   LicenseInfo _recompute(LicenseInfo i) {
     final now = _clock.now();
+    if (misconfigured) {
+      return LicenseInfo(status: LicenseStatus.expired, trialEndsAt: i.trialEndsAt);
+    }
     if (_signed && _token != null) {
-      // Trop longtemps sans verification, ou heure de l'appareil reculee.
+      // Trop longtemps sans verification (heure SIGNEE de la licence), ou
+      // heure de l'appareil reculee.
       final stale =
-          _verifiedAt == null ||
-          now.difference(_verifiedAt!) > const Duration(days: offlineDays);
+          now.difference(_token!.issuedAt) > const Duration(days: offlineDays);
       if ((stale || _clock.rolledBack()) && i.status != LicenseStatus.expired) {
         return i.copyWith(status: LicenseStatus.expired, needsOnline: true);
       }
@@ -367,7 +384,8 @@ class LicenseService extends ChangeNotifier {
       trialEndsAt: t.trialEndsAt,
       plan: Plan.byName(t.plan),
       expiresAt: t.expiresAt,
-      autoRenew: same && extra.autoRenew,
+      // Signe par le serveur (jamais pris dans le cache).
+      autoRenew: t.renews,
       source: same ? extra.source : '',
       payments: extra?.payments ?? const [],
     );
@@ -382,25 +400,17 @@ class LicenseService extends ChangeNotifier {
       if (st != null) _clock.sawServer(st);
       return loose;
     }
-    final t = await LicenseToken.verify(
-      '${j['token'] ?? ''}',
-      Brand.licensePubKey,
-      mac,
-    );
+    final t = await LicenseToken.verify('${j['token'] ?? ''}', _pubKeys, mac);
     if (t == null) throw Exception('bad_signature');
+    // Une licence plus ancienne que celle deja connue est refusee (rejeu).
+    if (_token != null && t.issuedAt.isBefore(_token!.issuedAt)) {
+      throw Exception('stale_license');
+    }
     _clock.sawServer(t.issuedAt);
     _token = t;
-    _verifiedAt = _clock.now();
     await _prefs.setString('license_token', '${j['token']}');
-    await _prefs.setInt(
-      'license_verified',
-      _verifiedAt!.millisecondsSinceEpoch,
-    );
     return _fromToken(t, loose);
   }
-
-  /// Boutique pas verifiable par le serveur (secret Google absent, etc.).
-  bool _storeUnverifiable = false;
 
   /// Achats deja envoyes au serveur (identifiant boutique -> donnees).
   final Map<String, String> _sentReceipts = {};
@@ -418,12 +428,13 @@ class LicenseService extends ChangeNotifier {
           'data': r.data,
         });
         _sentReceipts[r.productId] = r.data;
-        _storeUnverifiable = false;
         error = null;
         _set(await _fromServer(j));
       } catch (e) {
         final m = '$e';
-        if (m.contains('store_not_configured')) _storeUnverifiable = true;
+        // Le serveur ne peut pas encore verifier cette boutique : pas
+        // d'acces (message clair), jamais d'achat cru sur parole.
+        if (m.contains('store_not_configured')) error = 'store_not_configured';
         if (m.contains('too_many_transfers')) error = 'too_many_transfers';
         _set(_server ?? info);
       }
@@ -442,9 +453,9 @@ class LicenseService extends ChangeNotifier {
   ]) async {
     if (_erased) throw Exception('erased');
     if (Brand.testMode) return _testCall(action, extra);
-    final res = await http
+    final res = await _http
         .post(
-          Uri.parse(Brand.licenseApi),
+          Uri.parse(_api),
           headers: {
             'Content-Type': 'application/json',
             if (Brand.licenseKey.isNotEmpty)
@@ -472,6 +483,11 @@ class LicenseService extends ChangeNotifier {
   }
 
   Future<void> refresh() async {
+    if (misconfigured) {
+      error = 'build_config';
+      notifyListeners();
+      return;
+    }
     unawaited(_store?.refresh());
     try {
       final j = await _call('status');

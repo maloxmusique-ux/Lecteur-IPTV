@@ -29,6 +29,12 @@ export const PLANS: Record<string, { months: number }> = {
   lifetime: { months: 0 },
 };
 
+/** Prix annonces dans l'app (cents, dollars canadiens). Ne pas modifier
+ *  sans changer aussi lib/config/brand.dart (Plan) et les boutiques. */
+export const PLAN_CENTS: Record<string, number> = {
+  monthly: 299, quarterly: 799, semiannual: 1299, yearly: 1999, lifetime: 3999,
+};
+
 /** Identifiant Stripe du prix d'un forfait (variables STRIPE_PRICE_MONTHLY...). */
 export function priceFor(plan: string): string | undefined {
   return Deno.env.get(`STRIPE_PRICE_${plan.toUpperCase()}`) ?? undefined;
@@ -54,6 +60,24 @@ export function json(body: unknown, status = 200): Response {
 }
 
 /** Fin de periode d'un abonnement (compatible anciennes et nouvelles API). */
+export function periodStart(sub: Stripe.Subscription): string | null {
+  // deno-lint-ignore no-explicit-any
+  const s = sub as any;
+  const start = s.current_period_start ?? s.items?.data?.[0]?.current_period_start;
+  return start ? new Date(start * 1000).toISOString() : null;
+}
+
+/** Fin d'acces d'un abonnement en retard de paiement : 3 jours apres la fin
+ *  de la periode payee. Sans date payee connue, la periode impayee commence
+ *  a current_period_start (= fin de la derniere periode payee) : la grace ne
+ *  se recalcule donc pas a chaque relance de Stripe. */
+export function graceEnd(paidThrough: string | null, unpaidStart: string | null, now = Date.now()): string {
+  const base = paidThrough ? new Date(paidThrough).getTime()
+    : unpaidStart ? new Date(unpaidStart).getTime()
+    : now;
+  return new Date(base + GRACE_DAYS * 86400000).toISOString();
+}
+
 export function periodEnd(sub: Stripe.Subscription): string | null {
   // deno-lint-ignore no-explicit-any
   const s = sub as any;
@@ -91,8 +115,7 @@ export async function saveSubscription(sub: Stripe.Subscription, mac?: string) {
   const alive = ["active", "trialing", "past_due"].includes(sub.status);
   let expires = periodEnd(sub);
   if (sub.status === "past_due") {
-    const paid = cur?.paid_through ? new Date(cur.paid_through) : new Date();
-    const limit = new Date(paid.getTime() + GRACE_DAYS * 86400000).toISOString();
+    const limit = graceEnd(cur?.paid_through ?? null, periodStart(sub));
     if (!expires || limit < expires) expires = limit;
   }
   must(await db.from("licenses").upsert({
@@ -100,7 +123,7 @@ export async function saveSubscription(sub: Stripe.Subscription, mac?: string) {
     plan,
     status: alive ? (sub.cancel_at_period_end ? "canceled" : "active") : "expired",
     expires_at: alive ? expires : (expires ?? new Date().toISOString()),
-    paid_through: sub.status === "past_due" ? (cur?.paid_through ?? null) : periodEnd(sub),
+    paid_through: sub.status === "past_due" ? (cur?.paid_through ?? periodStart(sub)) : periodEnd(sub),
     auto_renew: alive && !sub.cancel_at_period_end,
     source: "stripe",
     stripe_customer_id: typeof sub.customer === "string" ? sub.customer : sub.customer?.id,
@@ -194,9 +217,20 @@ export async function sha256hex(text: string): Promise<string> {
 }
 
 /** Adresse IP de la requete, hachee avec une cle du serveur (jamais en clair). */
+/** Adresse IP reelle : en-tetes poses par l'infrastructure d'abord. Le 1er
+ *  element de x-forwarded-for est fixe par le client (falsifiable) : on prend
+ *  le dernier, ajoute par le proxy le plus proche. */
+export function clientIp(req: Request): string {
+  const cf = req.headers.get("cf-connecting-ip")?.trim();
+  if (cf) return cf;
+  const real = req.headers.get("x-real-ip")?.trim();
+  if (real) return real;
+  const xff = (req.headers.get("x-forwarded-for") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  return xff.length ? xff[xff.length - 1] : "unknown";
+}
+
 export async function ipHash(req: Request): Promise<string> {
-  const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() ||
-    req.headers.get("cf-connecting-ip") || req.headers.get("x-real-ip") || "unknown";
+  const ip = clientIp(req);
   const key = await crypto.subtle.importKey("raw", await hkdf("ip-hash"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(ip)));
   return b64url(sig).slice(0, 32);
@@ -204,18 +238,34 @@ export async function ipHash(req: Request): Promise<string> {
 
 // ------------------------------------------------------------ Licences signees
 
-let signingKey: Promise<{ priv: CryptoKey; pub: string }> | null = null;
+let signingKey: Promise<{ priv: CryptoKey; pub: string; kid: string }> | null = null;
 
-/** Cle Ed25519 de signature des licences (derivee, stable). */
+/** Identifiant court d'une cle publique (8 caracteres) : permet aux apps de
+ *  choisir la bonne cle pendant une rotation. */
+export async function keyId(pub: string): Promise<string> {
+  return (await sha256hex(`canalix-key:${pub}`)).slice(0, 8);
+}
+
+/** Cle Ed25519 de signature des licences.
+ *  LICENSE_ED25519_PRIVATE_KEY : graine de 32 octets en base64url (generee
+ *  par tool/generate_license_keys.sh). A defaut : cle derivee du serveur. */
 function licenseKey() {
   signingKey ??= (async () => {
-    const seed = await hkdf("license-ed25519-v1");
+    const given = Deno.env.get("LICENSE_ED25519_PRIVATE_KEY")?.trim();
+    let seed: Uint8Array<ArrayBuffer>;
+    if (given) {
+      seed = fromB64url(given);
+      if (seed.length !== 32) throw new Error("LICENSE_ED25519_PRIVATE_KEY invalide (32 octets attendus)");
+    } else {
+      seed = await hkdf("license-ed25519-v1");
+    }
     // Enveloppe PKCS#8 d'une cle Ed25519 brute.
     const prefix = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
     const pkcs8 = new Uint8Array([...prefix, ...seed]);
     const priv = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]);
     const jwk = await crypto.subtle.exportKey("jwk", priv);
-    return { priv, pub: String(jwk.x) };
+    const pub = String(jwk.x);
+    return { priv, pub, kid: await keyId(pub) };
   })();
   return signingKey;
 }
@@ -225,10 +275,14 @@ export async function licensePublicKey(): Promise<string> {
   return (await licenseKey()).pub;
 }
 
+export async function licenseKeyId(): Promise<string> {
+  return (await licenseKey()).kid;
+}
+
 /** Licence signee : l'app la verifie et la garde hors ligne un temps limite. */
 export async function signLicense(payload: Record<string, unknown>): Promise<string> {
-  const body = b64url(new TextEncoder().encode(JSON.stringify(payload)));
-  const { priv } = await licenseKey();
+  const { priv, kid } = await licenseKey();
+  const body = b64url(new TextEncoder().encode(JSON.stringify({ ...payload, k: kid })));
   const sig = new Uint8Array(await crypto.subtle.sign("Ed25519", priv, new TextEncoder().encode(body)));
   return `${body}.${b64url(sig)}`;
 }
@@ -243,19 +297,21 @@ async function hmacKey(info: string) {
  *  changer ADMIN_PASSWORD deconnecte toutes les sessions. */
 export async function newSession(passHash: string, hours = 12): Promise<string> {
   const exp = Date.now() + hours * 3600_000;
-  const body = b64url(new TextEncoder().encode(JSON.stringify({ exp, ph: passHash.slice(0, 16) })));
+  const body = b64url(new TextEncoder().encode(JSON.stringify({ exp, iat: Date.now(), ph: passHash.slice(0, 16) })));
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey("admin-session"), new TextEncoder().encode(body)));
   return `${body}.${b64url(sig)}`;
 }
 
-export async function checkSession(token: string, passHash: string): Promise<boolean> {
+/** [revokedBefore] : sessions ouvertes avant cette heure refusees (deconnexion). */
+export async function checkSession(token: string, passHash: string, revokedBefore = 0): Promise<boolean> {
   const [body, sig] = token.split(".");
   if (!body || !sig) return false;
   try {
     const ok = await crypto.subtle.verify("HMAC", await hmacKey("admin-session"), fromB64url(sig), new TextEncoder().encode(body));
     if (!ok) return false;
     const p = JSON.parse(new TextDecoder().decode(fromB64url(body)));
-    return typeof p.exp === "number" && p.exp > Date.now() && p.ph === passHash.slice(0, 16);
+    return typeof p.exp === "number" && p.exp > Date.now() && p.ph === passHash.slice(0, 16) &&
+      typeof p.iat === "number" && p.iat > revokedBefore;
   } catch {
     return false;
   }
@@ -281,7 +337,13 @@ function base32Decode(s: string): Uint8Array<ArrayBuffer> {
 
 /** Code a 6 chiffres d'une application d'authentification (RFC 6238). */
 export async function totpOk(secret: string, code: string, now = Date.now()): Promise<boolean> {
-  if (!/^\d{6}$/.test(code)) return false;
+  return (await totpStep(secret, code, now)) !== null;
+}
+
+/** Pas de temps (30 s) du code s'il est valide, sinon null : sert a refuser
+ *  un code deja utilise. */
+export async function totpStep(secret: string, code: string, now = Date.now()): Promise<number | null> {
+  if (!/^\d{6}$/.test(code)) return null;
   const key = await crypto.subtle.importKey("raw", base32Decode(secret), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
   for (const drift of [-1, 0, 1]) {
     const counter = Math.floor(now / 30000) + drift;
@@ -294,9 +356,9 @@ export async function totpOk(secret: string, code: string, now = Date.now()): Pr
     const h = new Uint8Array(await crypto.subtle.sign("HMAC", key, msg));
     const o = h[h.length - 1] & 0xf;
     const n = ((h[o] & 0x7f) << 24 | h[o + 1] << 16 | h[o + 2] << 8 | h[o + 3]) % 1_000_000;
-    if (String(n).padStart(6, "0") === code) return true;
+    if (String(n).padStart(6, "0") === code) return counter;
   }
-  return false;
+  return null;
 }
 
 // ---- _shared/stores.ts ----
@@ -403,6 +465,9 @@ export async function appleTransaction(jws: string, renewal?: any): Promise<Stor
   if (t.bundleId !== APPLE_BUNDLE_ID) throw new Error("wrong_app");
   const plan = PRODUCT_PLANS[t.productId];
   if (!plan) throw new Error("unknown_product");
+  // Achats de test (Sandbox, TestFlight) : acceptes par defaut, car Apple teste
+  // l'app avec. APPLE_ACCEPT_SANDBOX=0 les refuse une fois l'app publiee.
+  if (t.environment === "Sandbox" && Deno.env.get("APPLE_ACCEPT_SANDBOX") === "0") throw new Error("sandbox_refused");
   return {
     id: `apple:${t.originalTransactionId}`,
     store: "apple",

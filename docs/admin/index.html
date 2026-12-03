@@ -74,7 +74,7 @@ td code{font-size:13px}
   <h1>Canalix · Portail</h1>
   <div class="sp"></div>
   <span id="who" class="muted"></span>
-  <button id="logout" class="ghost small hidden">Se déconnecter</button>
+  <button id="logout" class="ghost small hidden" title="Ferme toutes les sessions du portail, sur tous les appareils">Se déconnecter partout</button>
 </header>
 
 <main>
@@ -264,6 +264,7 @@ function demo(action, b) {
   switch (action) {
     case "login": return { token: "demo" };
     case "payments": return { payments: [] };
+    case "logout": return { ok: true };
     case "audit": return { entries: [] };
     case "codeUses": return { uses: [] };
     case "history": return { device: D.devices.find((d) => d.mac === b.mac), license: null, payments: [], codes: [], store: [], actions: [] };
@@ -370,7 +371,7 @@ async function loadCodes() {
 }
 
 const SRC = { stripe: "Stripe", apple: "App Store", google: "Google Play", gift: "Offert" };
-const ACT = { login: "Connexion", createCodes: "Codes créés", disableCode: "Code désactivé", grant: "Accès offert", revoke: "Accès retiré", setExpiry: "Date changée" };
+const ACT = { login: "Connexion", logout: "Déconnexion de toutes les sessions", createCodes: "Codes créés", disableCode: "Code désactivé", grant: "Accès offert", revoke: "Accès retiré", setExpiry: "Date changée" };
 
 async function loadPayments() {
   const { payments } = await api("payments");
@@ -407,7 +408,11 @@ async function showHistory(mac) {
 $("b-login").onclick = () => login(false);
 $("f-pass").addEventListener("keydown", (e) => { if (e.key === "Enter") login(false); });
 $("b-demo").onclick = () => login(true);
-$("logout").onclick = () => location.reload();
+$("logout").onclick = async () => {
+  // Deconnecte toutes les sessions du portail (aussi sur les autres appareils).
+  try { await api("logout"); } catch {}
+  location.reload();
+};
 
 $("b-create").onclick = async () => {
   const btn = $("b-create");

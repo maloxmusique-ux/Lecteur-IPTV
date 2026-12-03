@@ -11,7 +11,7 @@ const device = '02:AB:CD:EF:01:23';
 
 void main() {
   test('licence du serveur acceptee et lue', () async {
-    final t = await LicenseToken.verify(token, pub, device);
+    final t = await LicenseToken.verify(token, [pub], device);
     expect(t, isNotNull);
     expect(t!.status, 'active');
     expect(t.plan, 'yearly');
@@ -20,19 +20,19 @@ void main() {
   });
 
   test('licence d\'un autre appareil refusee', () async {
-    expect(await LicenseToken.verify(token, pub, '02:00:00:00:00:01'), isNull);
+    expect(await LicenseToken.verify(token, [pub], '02:00:00:00:00:01'), isNull);
   });
 
   test('contenu modifie refuse', () async {
     final parts = token.split('.');
     final body = parts[0].replaceFirst('YWN0aXZl', 'ZXhwaXJl'); // active -> expire
-    expect(await LicenseToken.verify('$body.${parts[1]}', pub, device), isNull);
+    expect(await LicenseToken.verify('$body.${parts[1]}', [pub], device), isNull);
   });
 
   test('autre cle publique refusee, cle vide refusee', () async {
-    expect(await LicenseToken.verify(token, 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', device), isNull);
-    expect(await LicenseToken.verify(token, '', device), isNull);
-    expect(await LicenseToken.verify('pas-un-jeton', pub, device), isNull);
+    expect(await LicenseToken.verify(token, ['AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'], device), isNull);
+    expect(await LicenseToken.verify(token, const [], device), isNull);
+    expect(await LicenseToken.verify('pas-un-jeton', [pub], device), isNull);
   });
 
   test('horloge protegee : reculer l\'heure ne rajeunit pas', () {

@@ -9,7 +9,7 @@
 //  - chaque action qui modifie quelque chose est inscrite au journal ;
 //  - aucune cle secrete dans le portail (il ne connait que la cle publique).
 import { cors, db, grantAccess, json, must, sha256, stripe } from "../_shared/common.ts";
-import { checkSession, ipHash, newSession, totpOk } from "../_shared/security.ts";
+import { checkSession, ipHash, newSession, totpStep } from "../_shared/security.ts";
 
 const MAC = /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/;
 // Sans 0/O, 1/I/L : faciles a dicter et a taper avec une telecommande.
@@ -81,7 +81,12 @@ Deno.serve(async (req) => {
       const given = await sha256(String(body.password ?? ""));
       const totp = Deno.env.get("ADMIN_TOTP_SECRET");
       let ok = sameText(given, ph);
-      if (ok && totp) ok = await totpOk(totp, String(body.otp ?? ""));
+      if (ok && totp) {
+        // Un code ne sert qu'une fois (pas de rejeu d'un code intercepte).
+        const step = await totpStep(totp, String(body.otp ?? ""));
+        ok = step !== null && !(await db.from("admin_totp_used").insert({ step })).error;
+        await db.from("admin_totp_used").delete().lt("created_at", new Date(Date.now() - 86400000).toISOString());
+      }
       must(await db.from("admin_attempts").insert({ ip_hash: ip, ok }));
       // Menage : on ne garde que 30 jours de tentatives.
       await db.from("admin_attempts").delete().lt("created_at", new Date(Date.now() - 30 * 86400000).toISOString());
@@ -95,11 +100,20 @@ Deno.serve(async (req) => {
       return json({ token: await newSession(ph), otp: !!totp });
     }
 
-    if (!(await checkSession(req.headers.get("x-admin-session") ?? "", ph))) {
+    const { data: rev } = await db.from("admin_state").select("value").eq("key", "revoked_before").maybeSingle();
+    const revokedBefore = Number(rev?.value ?? 0);
+    if (!(await checkSession(req.headers.get("x-admin-session") ?? "", ph, revokedBefore))) {
       return json({ error: "session" }, 401);
     }
 
     switch (action) {
+      case "logout": {
+        // Deconnecte toutes les sessions ouvertes (tous les appareils).
+        must(await db.from("admin_state").upsert({ key: "revoked_before", value: Date.now(), updated_at: new Date().toISOString() }));
+        await audit("logout", null);
+        return json({ ok: true });
+      }
+
       case "stats": {
         const now = Date.now();
         const { count: devices } = must(await db.from("devices").select("mac", { count: "exact", head: true }));

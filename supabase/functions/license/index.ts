@@ -9,9 +9,9 @@
 //  - les codes cadeaux sont consommes en une seule operation SQL ;
 //  - les achats Apple / Google sont verifies par le serveur.
 import {
-  cors, db, grantAccess, grantBlocker, json, must, PLANS, priceFor, sha256, stripe,
+  cors, db, grantAccess, grantBlocker, json, must, PLAN_CENTS, PLANS, priceFor, sha256, stripe,
 } from "../_shared/common.ts";
-import { ipHash, licensePublicKey, sha256hex, signLicense } from "../_shared/security.ts";
+import { ipHash, licenseKeyId, licensePublicKey, sha256hex, signLicense } from "../_shared/security.ts";
 import { appleTransaction, googlePurchase, type StoreState } from "../_shared/stores.ts";
 import { applyStore } from "../_shared/entitlements.ts";
 
@@ -28,6 +28,27 @@ function page(title: string, text: string): Response {
 font-family:system-ui,sans-serif;text-align:center;padding:24px}h1{font-size:28px}p{color:#555;font-size:18px}</style>
 </head><body><div><h1>${title}</h1><p>${text}</p></div></body></html>`;
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+}
+
+const checkedPrices = new Map<string, string | null>();
+
+/** Verifie une fois par instance que le prix Stripe correspond au forfait. */
+async function checkStripePrice(plan: string, priceId: string): Promise<string | null> {
+  const key = `${plan}:${priceId}`;
+  if (checkedPrices.has(key)) return checkedPrices.get(key)!;
+  const pr = await stripe.prices.retrieve(priceId);
+  const recurring = PLANS[plan].months > 0;
+  let err: string | null = null;
+  if (pr.currency !== "cad") err = `${plan}: devise ${pr.currency} au lieu de cad`;
+  else if (pr.unit_amount !== PLAN_CENTS[plan]) err = `${plan}: ${pr.unit_amount} au lieu de ${PLAN_CENTS[plan]}`;
+  else if (recurring !== !!pr.recurring) err = `${plan}: type de prix incorrect`;
+  else if (recurring) {
+    const r = pr.recurring!;
+    const months = r.interval === "year" ? r.interval_count * 12 : r.interval === "month" ? r.interval_count : -1;
+    if (months !== PLANS[plan].months) err = `${plan}: periode ${r.interval_count} ${r.interval} au lieu de ${PLANS[plan].months} mois`;
+  }
+  checkedPrices.set(key, err);
+  return err;
 }
 
 async function status(mac: string) {
@@ -63,6 +84,8 @@ async function status(mac: string) {
     p: body.plan,
     e: body.expiresAt,
     t: body.trialEndsAt,
+    // Renouvellement Stripe en cours : 3 jours de grace hors ligne apres la fin.
+    r: !!paidActive && l?.source === "stripe" && !!l?.auto_renew,
     iat: now,
   });
   return { ...body, token };
@@ -106,7 +129,7 @@ Deno.serve(async (req) => {
   if (req.method === "GET") {
     const u = new URL(req.url);
     // Cle publique de verification des licences (a inscrire dans l'app).
-    if (u.searchParams.has("pubkey")) return json({ ed25519: await licensePublicKey() });
+    if (u.searchParams.has("pubkey")) return json({ ed25519: await licensePublicKey(), kid: await licenseKeyId() });
     // Pages affichees apres le paiement Stripe.
     if (u.searchParams.has("done")) {
       return page("Paiement reçu", `Merci ! Retourne dans ${APP_NAME} : ton appareil se débloque dès que le paiement est confirmé.`);
@@ -142,6 +165,12 @@ Deno.serve(async (req) => {
         const p = String(plan ?? "");
         const price = priceFor(p);
         if (!PLANS[p] || !price) return json({ error: "unknown plan" }, 400);
+        // Le prix configure dans Stripe doit etre exactement celui annonce.
+        const priceErr = await checkStripePrice(p, price);
+        if (priceErr) {
+          console.error(priceErr);
+          return json({ error: "price_misconfigured" }, 503);
+        }
         const { data: l } = must(await db.from("licenses").select("plan, status, expires_at, source, auto_renew").eq("mac", mac).maybeSingle());
         if (l && l.plan === "lifetime" && l.status !== "expired" && l.expires_at === null) {
           return json({ error: "already_lifetime" }, 400);

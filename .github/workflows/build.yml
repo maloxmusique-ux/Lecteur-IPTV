@@ -52,6 +52,14 @@ jobs:
           python3 supabase/bundle/build.py
           git diff --exit-code supabase/bundle || (echo "supabase/bundle pas a jour : lancer python3 supabase/bundle/build.py" && exit 1)
           deno check supabase/functions/*/index.ts supabase/bundle/*.ts
+      - name: Script de verification de la configuration (cas negatif)
+        run: |
+          # Sans cle publique, le script DOIT refuser.
+          tmp=$(mktemp -d) && mkdir -p $tmp/tool $tmp/lib/config $tmp/tv/js
+          cp tool/check_release_config.py $tmp/tool/
+          printf "const licensePublicKeys = <String>[];\n" > $tmp/lib/config/license_keys.dart
+          printf "window.CANALIX_CONFIG = { testMode: false, licensePubKeys: [] };\n" > $tmp/tv/js/config.js
+          if python3 $tmp/tool/check_release_config.py; then echo "le controle aurait du echouer"; exit 1; fi
       - name: Tests (signature, sessions, Apple, migrations)
         run: deno test -A supabase/tests/
       - uses: actions/setup-node@v4
@@ -66,6 +74,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Configuration de securite de production (refuse si incomplete)
+        run: python3 tool/check_release_config.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -120,6 +130,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Configuration de securite de production (refuse si incomplete)
+        run: python tool/check_release_config.py
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -152,6 +164,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Configuration de securite de production (refuse si incomplete)
+        run: python3 tool/check_release_config.py
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
@@ -175,6 +189,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Configuration de securite de production (refuse si incomplete)
+        run: python3 tool/check_release_config.py
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}

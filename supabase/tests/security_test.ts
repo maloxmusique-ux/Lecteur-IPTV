@@ -41,6 +41,7 @@ Deno.test("empreinte IP : jamais l'adresse en clair", async () => {
   const h = await sec.ipHash(new Request("https://x", { headers: { "x-forwarded-for": "203.0.113.7, 10.0.0.1" } }));
   assertEquals(h.length, 32);
   assert(!h.includes("203"));
-  const h2 = await sec.ipHash(new Request("https://x", { headers: { "x-forwarded-for": "203.0.113.7" } }));
+  // V3 : l'adresse retenue est la derniere (ajoutee par le proxy), pas la 1re (fixee par le client).
+  const h2 = await sec.ipHash(new Request("https://x", { headers: { "x-forwarded-for": "10.0.0.1" } }));
   assertEquals(h, h2);
 });

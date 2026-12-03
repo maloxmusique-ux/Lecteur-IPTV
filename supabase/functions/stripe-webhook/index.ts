@@ -3,7 +3,8 @@
 //
 // Securite (V2) :
 //  - signature Stripe obligatoire (STRIPE_WEBHOOK_SECRET) ;
-//  - chaque evenement n'agit qu'une fois (table stripe_events) ;
+//  - chaque evenement n'agit qu'une fois (table stripe_events, reservee
+//    avant le traitement, liberee en cas d'erreur) ;
 //  - l'acces a vie n'est donne que si le paiement est reellement encaisse
 //    (payment_status = paid, ou evenement async_payment_succeeded) ;
 //  - un remboursement complet ou une contestation retire l'acces paye ;
@@ -114,9 +115,14 @@ Deno.serve(async (req) => {
     return new Response("bad signature", { status: 400 });
   }
 
-  // Deja traite ? (Stripe renvoie parfois le meme evenement.)
-  const { data: seen } = await db.from("stripe_events").select("id").eq("id", event.id).maybeSingle();
-  if (seen) return new Response("ok (duplicate)");
+  // Reserve l'evenement AVANT de le traiter : deux livraisons simultanees du
+  // meme evenement ne peuvent pas passer toutes les deux (cle primaire).
+  const { error: dup } = await db.from("stripe_events").insert({ id: event.id, type: event.type });
+  if (dup) {
+    if (dup.code === "23505") return new Response("ok (duplicate)");
+    console.error(dup);
+    return new Response("error", { status: 500 });
+  }
 
   try {
     switch (event.type) {
@@ -217,9 +223,10 @@ Deno.serve(async (req) => {
         break;
       }
     }
-    must(await db.from("stripe_events").insert({ id: event.id, type: event.type }));
   } catch (e) {
     console.error(e);
+    // Echec : l'evenement est libere pour que Stripe le renvoie.
+    await db.from("stripe_events").delete().eq("id", event.id);
     return new Response("error", { status: 500 });
   }
   return new Response("ok");

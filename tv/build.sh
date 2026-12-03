@@ -2,9 +2,12 @@
 # Prepare les paquets tele dans dist/ :
 #   Canalix-lg.ipk       LG webOS (installable en mode developpeur, a envoyer au LG Seller Lounge)
 #   Canalix-samsung.zip  contenu Samsung Tizen, a signer avec le certificat Samsung (Tizen Studio)
-# Variables : LICENSE_API et LICENSE_KEY (serveur de licences), sinon mode test.
+# Variables : LICENSE_API et LICENSE_KEY (serveur de licences). Le mode test
+# se choisit seulement dans js/config.js (testMode: true), jamais ici.
 set -e
 cd "$(dirname "$0")"
+# Production : cles publiques obligatoires, pas de mode test.
+python3 ../tool/check_release_config.py
 rm -rf dist build && mkdir -p dist build/app
 cp -R index.html css js lib icon.png icon_small.png icon_lg.png config.xml appinfo.json build/app/
 if [ -n "$LICENSE_API" ]; then

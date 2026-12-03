@@ -1,0 +1,80 @@
+// Tests V3 : adresse IP non falsifiable, rotation de cle, TOTP non reutilisable,
+// sessions revoquees, grace des abonnements en retard, prix.
+import { assert, assertEquals, assertNotEquals } from "jsr:@std/assert@1";
+
+Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key-0123456789");
+Deno.env.set("SUPABASE_URL", "http://127.0.0.1:1");
+const sec = await import("../functions/_shared/security.ts");
+
+Deno.test("IP : le 1er element de x-forwarded-for (fixe par le client) est ignore", () => {
+  const spoofed = new Request("https://x", { headers: { "x-forwarded-for": "1.2.3.4, 198.51.100.9" } });
+  assertEquals(sec.clientIp(spoofed), "198.51.100.9");
+  const cf = new Request("https://x", { headers: { "cf-connecting-ip": "203.0.113.5", "x-forwarded-for": "1.2.3.4" } });
+  assertEquals(sec.clientIp(cf), "203.0.113.5");
+  const real = new Request("https://x", { headers: { "x-real-ip": "203.0.113.6", "x-forwarded-for": "9.9.9.9" } });
+  assertEquals(sec.clientIp(real), "203.0.113.6");
+});
+
+Deno.test("IP : changer l'adresse falsifiee ne change pas l'empreinte", async () => {
+  const a = await sec.ipHash(new Request("https://x", { headers: { "x-forwarded-for": "1.1.1.1, 198.51.100.9" } }));
+  const b = await sec.ipHash(new Request("https://x", { headers: { "x-forwarded-for": "2.2.2.2, 198.51.100.9" } }));
+  assertEquals(a, b);
+});
+
+Deno.test("licence : identifiant de cle (k) inclus et signe", async () => {
+  const t = await sec.signLicense({ d: "02:00:00:00:00:01", s: "active" });
+  const body = JSON.parse(new TextDecoder().decode(sec.fromB64url(t.split(".")[0])));
+  assertEquals(body.k, await sec.licenseKeyId());
+  assertEquals(body.k.length, 8);
+});
+
+Deno.test("cle dediee LICENSE_ED25519_PRIVATE_KEY : utilisee a la place de la cle derivee", async () => {
+  const derived = await sec.licensePublicKey();
+  const seed = sec.b64url(crypto.getRandomValues(new Uint8Array(32)));
+  Deno.env.set("LICENSE_ED25519_PRIVATE_KEY", seed);
+  // Nouvelle instance du module (la cle est gardee en memoire par instance).
+  const sec2 = await import("../functions/_shared/security.ts?cle-dediee");
+  const pub = await sec2.licensePublicKey();
+  assertNotEquals(pub, derived);
+  const t = await sec2.signLicense({ d: "x" });
+  const [b, s] = t.split(".");
+  const key = await crypto.subtle.importKey("raw", sec.fromB64url(pub), { name: "Ed25519" }, false, ["verify"]);
+  assert(await crypto.subtle.verify("Ed25519", key, sec.fromB64url(s), new TextEncoder().encode(b)));
+  Deno.env.set("LICENSE_ED25519_PRIVATE_KEY", "trop-court");
+  const sec3 = await import("../functions/_shared/security.ts?cle-invalide");
+  let failed = false;
+  try { await sec3.licensePublicKey(); } catch { failed = true; }
+  assert(failed, "une cle invalide doit empecher de signer");
+  Deno.env.delete("LICENSE_ED25519_PRIVATE_KEY");
+});
+
+Deno.test("TOTP : le pas de temps est renvoye (pour refuser un 2e usage)", async () => {
+  const secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+  assertEquals(await sec.totpStep(secret, "287082", 59_000), 1);
+  assertEquals(await sec.totpStep(secret, "000000", 59_000), null);
+});
+
+Deno.test("session : refusee si ouverte avant une deconnexion generale", async () => {
+  const t = await sec.newSession("aaaaaaaaaaaaaaaaaaaa");
+  assert(await sec.checkSession(t, "aaaaaaaaaaaaaaaaaaaa", Date.now() - 60_000));
+  assert(!(await sec.checkSession(t, "aaaaaaaaaaaaaaaaaaaa", Date.now() + 1)));
+});
+
+Deno.test("abonnement en retard : grace fixe de 3 jours, meme si Stripe relance", async () => {
+  const common = await import("../functions/_shared/common.ts");
+  const start = "2026-12-01T00:00:00.000Z";
+  // Sans date payee connue : 3 jours apres le debut de la periode impayee,
+  // quelle que soit l'heure de la relance.
+  assertEquals(common.graceEnd(null, start, Date.parse("2026-12-02T00:00:00Z")), "2026-12-04T00:00:00.000Z");
+  assertEquals(common.graceEnd(null, start, Date.parse("2026-12-20T00:00:00Z")), "2026-12-04T00:00:00.000Z");
+  assertEquals(common.graceEnd("2026-11-30T00:00:00.000Z", start), "2026-12-03T00:00:00.000Z");
+});
+
+Deno.test("prix : identiques a ceux de l'app (2,99 7,99 12,99 19,99 39,99)", async () => {
+  const common = await import("../functions/_shared/common.ts");
+  assertEquals(common.PLAN_CENTS, { monthly: 299, quarterly: 799, semiannual: 1299, yearly: 1999, lifetime: 3999 });
+  const dart = await Deno.readTextFile(new URL("../../lib/config/brand.dart", import.meta.url));
+  for (const [plan, cents] of Object.entries(common.PLAN_CENTS)) {
+    assert(new RegExp(`${plan}\\(\\d+, ${cents}\\)`).test(dart), `${plan} ${cents} absent de brand.dart`);
+  }
+});

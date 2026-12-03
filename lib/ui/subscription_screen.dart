@@ -149,6 +149,11 @@ class _PaywallScreenState extends State<PaywallScreen> {
                 Text(tr('pay.oneDevice'),
                     style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant)),
+                if (lic.error == 'build_config' || lic.error == 'store_not_configured') ...[
+                  const SizedBox(height: 8),
+                  Text(tr(lic.error == 'build_config' ? 'pay.buildConfig' : 'pay.storeNotReady'),
+                      style: theme.textTheme.bodyMedium?.copyWith(color: Colors.redAccent)),
+                ],
                 if (lic.error == 'too_many_transfers') ...[
                   const SizedBox(height: 8),
                   Text(tr('pay.tooManyTransfers'),

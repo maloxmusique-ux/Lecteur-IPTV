@@ -102,6 +102,9 @@ export async function appleTransaction(jws: string, renewal?: any): Promise<Stor
   if (t.bundleId !== APPLE_BUNDLE_ID) throw new Error("wrong_app");
   const plan = PRODUCT_PLANS[t.productId];
   if (!plan) throw new Error("unknown_product");
+  // Achats de test (Sandbox, TestFlight) : acceptes par defaut, car Apple teste
+  // l'app avec. APPLE_ACCEPT_SANDBOX=0 les refuse une fois l'app publiee.
+  if (t.environment === "Sandbox" && Deno.env.get("APPLE_ACCEPT_SANDBOX") === "0") throw new Error("sandbox_refused");
   return {
     id: `apple:${t.originalTransactionId}`,
     store: "apple",

@@ -528,7 +528,7 @@
   function openPaywall() {
     Player.suspend();
     var i = License.info() || {};
-    $('pay-title').textContent = i.needsOnline ? t('pay.offline') : i.status === 'expired' ? (i.plan ? t('pay.subOver') : t('pay.trialOver'))
+    $('pay-title').textContent = i.configError ? t('pay.buildConfig') : i.needsOnline ? t('pay.offline') : i.status === 'expired' ? (i.plan ? t('pay.subOver') : t('pay.trialOver'))
       : i.status === 'trial' ? t('pay.trialLeft', [License.trialDaysLeft()]) : t('pay.choose');
     $('plans').innerHTML = PLANS.map(function (p) {
       var per = p[2] ? money(Math.round(p[1] / p[2])) + ' ' + t('plan.per') : t('plan.once');

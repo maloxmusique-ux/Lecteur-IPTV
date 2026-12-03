@@ -17,6 +17,12 @@ class LicenseToken {
   /// Heure du serveur au moment de la signature.
   final DateTime issuedAt;
 
+  /// Abonnement Stripe qui se renouvelle (3 jours de grace hors ligne).
+  final bool renews;
+
+  /// Identifiant de la cle qui a signe (rotation).
+  final String keyId;
+
   const LicenseToken({
     required this.device,
     required this.status,
@@ -24,43 +30,49 @@ class LicenseToken {
     required this.expiresAt,
     required this.trialEndsAt,
     required this.issuedAt,
+    this.renews = false,
+    this.keyId = '',
   });
 
   static List<int> _b64(String s) => base64Url.decode(base64Url.normalize(s));
 
-  /// Verifie la signature et renvoie le contenu, ou null si invalide
-  /// (signature fausse, autre appareil, contenu illisible).
+  /// Verifie la signature avec l'une des cles publiques acceptees et renvoie
+  /// le contenu, ou null si invalide (aucune cle, signature fausse, autre
+  /// appareil, contenu illisible).
   static Future<LicenseToken?> verify(
-    String token,
-    String publicKey,
-    String device,
-  ) async {
+      String token, List<String> publicKeys, String device) async {
     try {
       final parts = token.split('.');
-      if (parts.length != 2 || publicKey.isEmpty) return null;
-      final ok = await Ed25519().verify(
-        utf8.encode(parts[0]),
-        signature: Signature(
-          _b64(parts[1]),
-          publicKey: SimplePublicKey(
-            _b64(publicKey),
-            type: KeyPairType.ed25519,
-          ),
-        ),
-      );
+      if (parts.length != 2 || publicKeys.isEmpty) return null;
+      final body = utf8.encode(parts[0]);
+      final sig = _b64(parts[1]);
+      if (sig.length != 64) return null;
+      var ok = false;
+      for (final k in publicKeys) {
+        final raw = _b64(k);
+        if (raw.length != 32) continue;
+        if (await Ed25519().verify(body,
+            signature: Signature(sig,
+                publicKey: SimplePublicKey(raw, type: KeyPairType.ed25519)))) {
+          ok = true;
+          break;
+        }
+      }
       if (!ok) return null;
       final j = jsonDecode(utf8.decode(_b64(parts[0]))) as Map<String, dynamic>;
       if (j['d'] != device) return null;
       DateTime? d(Object? v) => v == null ? null : DateTime.tryParse('$v');
+      final iat = j['iat'];
+      if (iat is! num) return null;
       return LicenseToken(
         device: device,
         status: '${j['s']}',
         plan: j['p'] as String?,
         expiresAt: d(j['e']),
         trialEndsAt: d(j['t']) ?? DateTime.fromMillisecondsSinceEpoch(0),
-        issuedAt: DateTime.fromMillisecondsSinceEpoch(
-          (j['iat'] as num).toInt(),
-        ),
+        issuedAt: DateTime.fromMillisecondsSinceEpoch(iat.toInt()),
+        renews: j['r'] == true,
+        keyId: '${j['k'] ?? ''}',
       );
     } catch (_) {
       return null;

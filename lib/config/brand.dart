@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'license_keys.dart';
+
 /// Nom, contacts et serveur de licences de l'application.
 /// Pour renommer l'app ou brancher le vrai serveur, tout se change ici
 /// (et pour le serveur, aussi a la compilation avec --dart-define).
@@ -26,8 +28,7 @@ class Brand {
   /// Site web (aide, conditions, confidentialite).
   static const website = 'https://canalixtv.com';
 
-  /// URL de la fonction Supabase "license". Pour un essai local sans
-  /// serveur : --dart-define=LICENSE_API= (vide = mode test).
+  /// URL de la fonction Supabase "license".
   static const licenseApi = String.fromEnvironment('LICENSE_API',
       defaultValue: 'https://buiiywtufkkcmsxtwxwa.supabase.co/functions/v1/license');
 
@@ -35,13 +36,21 @@ class Brand {
   static const licenseKey = String.fromEnvironment('LICENSE_KEY',
       defaultValue: 'sb_publishable_UranNxbB2tu9056H1dpACg_EQ33pwju');
 
-  /// Cle publique Ed25519 du serveur (base64url) : verifie les licences
-  /// signees. Elle se lit apres le deploiement : GET .../license?pubkey
-  /// Vide = licences non verifiees (a eviter en production).
-  static const licensePubKey = String.fromEnvironment('LICENSE_PUBKEY',
-      defaultValue: '');
+  /// Mode test (essai et paiements simules, aucun serveur). Seulement avec
+  /// --dart-define=CANALIX_TEST_MODE=true : une version normale n'y entre
+  /// jamais, meme si une autre valeur est vide ou fausse.
+  static const testMode = bool.fromEnvironment('CANALIX_TEST_MODE');
 
-  static bool get testMode => licenseApi.isEmpty;
+  /// Cles publiques des licences : celles de license_keys.dart, ou
+  /// --dart-define=LICENSE_PUBKEYS=cle1,cle2 pour une compilation donnee.
+  static const _pubKeysDefine = String.fromEnvironment('LICENSE_PUBKEYS');
+  static List<String> get licensePubKeys => _pubKeysDefine.isNotEmpty
+      ? [for (final k in _pubKeysDefine.split(',')) if (k.trim().isNotEmpty) k.trim()]
+      : licensePublicKeys;
+
+  /// Version complete et sure : mode test, ou cles publiques presentes.
+  /// Sinon l'app bloque l'acces (voir LicenseService.misconfigured).
+  static bool get securityConfigured => testMode || licensePubKeys.isNotEmpty;
 
   /// Canal de distribution, fixe a la compilation (--dart-define=STORE=...).
   /// apple : App Store / Mac App Store, google : Google Play,
