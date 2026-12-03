@@ -488,6 +488,9 @@ class PlayerEngine extends ChangeNotifier {
     'audio-bitrate', 'frame-drop-count', 'decoder-frame-drop-count', 'avsync',
     'demuxer-cache-duration', 'cache-speed', 'deinterlace',
     'video-frame-info/interlaced', 'file-format', 'demuxer-via-network',
+    // V3.2 : cadence de l'ecran, images en retard, desentrelacement reel.
+    'display-fps', 'vo-delayed-frame-count', 'mistimed-frame-count',
+    'deinterlace-active',
   ];
 
   /// Statistiques brutes du lecteur (aucune adresse ni identifiant).

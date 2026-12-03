@@ -46,7 +46,7 @@ DiagVerdict verdictOf(List<DiagFinding> findings) {
         found.add(DiagVerdict.network);
       case 'diag.slowNet' || 'diag.lowCache':
         found.add(DiagVerdict.bandwidth);
-      case 'diag.drops' || 'diag.avsync':
+      case 'diag.drops' || 'diag.avsync' || 'diag.decoderDrops' || 'diag.voLate' || 'diag.interlacedOff':
         found.add(DiagVerdict.device);
       case 'diag.lastError':
         final kind = f.args.isEmpty ? '' : '${f.args.first}';
@@ -235,16 +235,45 @@ List<DiagFinding> analyseStats(Map<String, String> s, {Map<String, String>? earl
   if (hw != null) {
     out.add(DiagFinding(DiagLevel.info, hw == 'no' || hw.isEmpty ? 'diag.hwOff' : 'diag.hwOn', [hw]));
   }
-  if (s['video-frame-info/interlaced'] == 'yes') {
-    out.add(DiagFinding(DiagLevel.info, 'diag.interlaced', [s['deinterlace'] ?? '-']));
+  final interlaced = s['video-frame-info/interlaced'] == 'yes';
+  if (interlaced) {
+    // Sport en 1080i : sans desentrelacement, lignes en peigne et
+    // mouvements saccades.
+    final active = s['deinterlace-active'];
+    if (active == 'no') {
+      out.add(const DiagFinding(DiagLevel.warn, 'diag.interlacedOff'));
+    } else {
+      out.add(DiagFinding(DiagLevel.info, 'diag.interlaced', [s['deinterlace'] ?? '-']));
+    }
   }
   int n(Map<String, String>? m, String k) => int.tryParse(m?[k] ?? '') ?? 0;
   if (earlier != null && gap != null && gap.inSeconds > 0) {
-    final drops = (n(s, 'frame-drop-count') - n(earlier, 'frame-drop-count')) +
-        (n(s, 'decoder-frame-drop-count') - n(earlier, 'decoder-frame-drop-count'));
-    final perMin = drops * 60 / gap.inSeconds;
-    if (perMin >= 30) {
-      out.add(DiagFinding(DiagLevel.warn, 'diag.drops', [perMin.round()]));
+    double perMin(String k) => (n(s, k) - n(earlier, k)) * 60 / gap.inSeconds;
+    // Decodeur trop lent (image jamais decodee) ou affichage trop lent
+    // (image decodee mais jetee) : causes et remedes differents.
+    final dec = perMin('decoder-frame-drop-count');
+    final vo = perMin('frame-drop-count');
+    if (dec >= 30) {
+      out.add(DiagFinding(DiagLevel.warn, 'diag.decoderDrops', [dec.round()]));
+    }
+    if (vo >= 30) {
+      out.add(DiagFinding(DiagLevel.warn, 'diag.drops', [vo.round()]));
+    }
+    final late = perMin('vo-delayed-frame-count');
+    if (late >= 60 && vo < 30) {
+      out.add(DiagFinding(DiagLevel.warn, 'diag.voLate', [late.round()]));
+    }
+  }
+  // Cadence du flux et de l'ecran : 50 images/s (sport europeen) sur un
+  // ecran a 60 Hz = une image doublee toutes les 5 : saccade reguliere.
+  final fps = double.tryParse(s['container-fps'] ?? s['estimated-vf-fps'] ?? '');
+  final hz = double.tryParse(s['display-fps'] ?? '');
+  if (fps != null && hz != null && fps >= 20 && hz >= 20) {
+    final ratio = hz / fps;
+    final nearInt = (ratio - ratio.round()).abs() < 0.02 && ratio.round() >= 1;
+    if (!nearInt) {
+      out.add(DiagFinding(DiagLevel.info, 'diag.fpsMismatch',
+          [fps.toStringAsFixed(fps % 1 == 0 ? 0 : 2), hz.round()]));
     }
   }
   final avsync = double.tryParse(s['avsync'] ?? '');

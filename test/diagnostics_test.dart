@@ -65,6 +65,46 @@ void main() {
     expect(keys, containsAll(['diag.hwOff', 'diag.drops', 'diag.avsync', 'diag.slowNet', 'diag.interlaced']));
   });
 
+  test('V3.2 sport : decodeur lent et affichage lent distingues', () {
+    final f = analyseStats({
+      'frame-drop-count': '0',
+      'decoder-frame-drop-count': '40',
+      'vo-delayed-frame-count': '200',
+    }, earlier: {'frame-drop-count': '0', 'decoder-frame-drop-count': '0', 'vo-delayed-frame-count': '0'},
+        gap: const Duration(seconds: 30));
+    final keys = f.map((e) => e.key).toList();
+    expect(keys, contains('diag.decoderDrops'));
+    expect(keys, isNot(contains('diag.drops')));
+    expect(keys, contains('diag.voLate'));
+    expect(verdictOf(f), DiagVerdict.device);
+  });
+
+  test('V3.2 sport : 50 images/s sur ecran 60 Hz signale, 50 sur 50 ou 30 sur 60 non', () {
+    String? mismatch(String fps, String hz) => analyseStats({'container-fps': fps, 'display-fps': hz})
+        .where((e) => e.key == 'diag.fpsMismatch').firstOrNull?.args.join('/');
+    expect(mismatch('50', '60'), '50/60');
+    expect(mismatch('59.94', '60.0'), isNull);
+    expect(mismatch('25', '50'), isNull);
+    expect(mismatch('30', '60'), isNull);
+    expect(mismatch('25', '60'), '25/60');
+  });
+
+  test('V3.2 sport : entrelace sans desentrelacement actif = avertissement', () {
+    final off = analyseStats({'video-frame-info/interlaced': 'yes', 'deinterlace-active': 'no'});
+    expect(off.single.key, 'diag.interlacedOff');
+    expect(off.single.level, DiagLevel.warn);
+    final on = analyseStats({'video-frame-info/interlaced': 'yes', 'deinterlace': 'auto', 'deinterlace-active': 'yes'});
+    expect(on.single.key, 'diag.interlaced');
+  });
+
+  test('V3.2 : aucun identifiant dans le rapport de diagnostic', () {
+    final r = DiagReport(DateTime(2026, 12, 3), redact('http://h.tv:8080/live/marc/s3cret/123.ts'),
+        const [], {'path': 'http://h.tv:8080/marc/s3cret/123'});
+    final text = r.toText((k, a) => k);
+    expect(text.contains('marc'), isFalse);
+    expect(text.contains('s3cret'), isFalse);
+  });
+
   group('test du serveur', () {
     test('403 : acces refuse', () async {
       final c = MockClient((_) async => http.Response('', 403));
