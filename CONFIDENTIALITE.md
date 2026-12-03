@@ -30,7 +30,7 @@ Pour gérer l'essai gratuit et l'abonnement, l'app envoie à notre serveur :
 | Le système (Windows, Android, iPhone…) | Statistiques et aide technique |
 | Ton forfait, ses dates, l'historique de tes paiements, le code cadeau utilisé | Savoir si l'app doit être débloquée |
 | Pour un achat App Store ou Google Play : la preuve d'achat (transaction signée par Apple ou jeton Google Play), le produit, ses dates et son état (actif, annulé, remboursé) | Vérifier l'achat auprès d'Apple ou de Google, et qu'il ne débloque qu'un appareil à la fois |
-| Une empreinte non réversible de ton adresse IP, gardée 30 jours (1 jour pour les compteurs de requêtes) | Limiter les essais gratuits créés en masse depuis une même connexion et bloquer les abus |
+| Une empreinte non réversible de ton adresse IP, gardée 30 jours (1 jour pour les compteurs de requêtes), liée à ton appareil | Limiter les essais gratuits créés en masse depuis une même connexion, bloquer les abus et repérer un identifiant de télé copié sur d'autres télés (utilisé sur plusieurs réseaux le même jour) |
 | Une empreinte non réversible d'un identifiant d'installation du système (Android, Windows, Mac), jamais la valeur elle-même | Ne pas redonner l'essai gratuit après une réinstallation de l'app |
 | Une empreinte non réversible de l'identifiant d'appareil et la date de fin de son essai | Empêcher qu'un même appareil recommence l'essai gratuit |
 
