@@ -1,6 +1,6 @@
 # Rentabilité après frais
 
-Prix (inchangés, $ CA) : mensuel 2,99, 3 mois 7,99, 6 mois 12,99, annuel 19,99, à vie 39,99.
+Prix ($ CA) : mensuel 2,99, 3 mois 7,99, 6 mois 12,99, annuel 19,99, à vie **199,00** (paiement unique, depuis la V3.2 ; 39,99 avant).
 
 Hypothèses (à confirmer) :
 - Prix affichés avant taxes ; les taxes (TPS, TVQ, TVH) sont perçues en plus et reversées
@@ -23,7 +23,7 @@ Hypothèses (à confirmer) :
 | 3 mois | 7,99 | 7,40 | 7,34 | 6,79 | 5,59 |
 | 6 mois | 12,99 | 12,22 | 12,12 | 11,04 | 9,09 |
 | Annuel | 19,99 | 18,97 | 18,81 | 16,99 | 13,99 |
-| À vie | 39,99 | 38,53 | 38,21 | 33,99 | 27,99 |
+| À vie | 199,00 | 192,93 | 191,34 | 169,15 | 139,30 |
 
 Calcul Stripe abonnement : prix − (2,9 % × prix + 0,30) − 0,7 % × prix. À vie : sans Billing.
 
@@ -37,8 +37,10 @@ Calcul Stripe abonnement : prix − (2,9 % × prix + 0,30) − 0,7 % × prix. À
 | Annuel | 1,58 | 1,42 |
 
 Le mensuel à 2,99 perd 13,7 % en frais Stripe à cause des 0,30 $ fixes ; le 3 mois en perd 7,4 %.
-L'accès à vie équivaut à environ 15 mois de mensuel (Stripe) ou 13 mois (boutiques) : c'est
-rentable seulement si la personne serait restée plus d'un an.
+L'accès à vie à 199,00 $ équivaut à environ 75 mois de mensuel (Stripe, un peu plus de 6 ans) ou
+67 mois (boutiques), et à environ 10 ans d'annuel : il n'est rentable pour le client que s'il garde
+Canalix très longtemps. C'est une offre haut de gamme, plus une offre de volume.
+(À 39,99 $, l'ancien prix, c'était environ 15 mois de mensuel.)
 
 ## Coûts fixes
 

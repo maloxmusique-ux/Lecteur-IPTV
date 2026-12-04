@@ -17,7 +17,7 @@ Compte environ 1 heure, une seule fois. Claude peut te guider écran par écran.
 | 3 mois | 7,99 $ | Récurrent, tous les 3 mois |
 | 6 mois | 12,99 $ | Récurrent, tous les 6 mois |
 | Annuel | 19,99 $ | Récurrent, tous les 12 mois |
-| À vie | 39,99 $ | Paiement unique |
+| À vie | 199,00 $ | Paiement unique (prix V3.2 ; voir PAYMENT_PRICING.md) |
 
 4. Note l'identifiant de chaque prix (commence par `price_...`).
 5. **Paramètres > Facturation > Portail client et reçus** : active l'envoi des reçus par courriel.
@@ -62,7 +62,7 @@ La prochaine compilation sortira avec les vrais paiements.
 
 ## Au quotidien
 
-Ouvre **ton portail** : https://maloxmusique-ux.github.io/Lecteur-IPTV/admin/ (sur iPhone : Safari > Partager > « Sur l’écran d’accueil » pour l’avoir comme une app).
+Ouvre **l'administration dans Canalix** : Réglages > À propos, 10 appuis rapides sur le logo, puis connexion (voir ADMIN_SETUP.md). L'ancienne page web « Canalix Admin » est retirée en V3.2.
 Double-clique dessus, entre l'adresse du projet Supabase et ton `ADMIN_PASSWORD`.
 
 - **Créer des codes cadeaux** : choisis 1, 3, 6, 12 mois ou à vie, le nombre de codes, et combien

@@ -49,3 +49,30 @@
 - `tool/verify.sh` : commande et date de chaque suite, versions de Playwright et jsdom, limites.
 - Politique de confidentialité : l'empreinte d'adresse IP sert aussi à repérer une télé copiée.
 - Documents `*_V3_2.md`.
+
+# Changements V3.2, 2e partie : administration intégrée et prix à vie
+
+## Prix
+- Accès à vie : **199,00 $ CA**, paiement unique (39,99 $ avant). Autres forfaits inchangés.
+- App, télé, serveur et tests mis à jour ensemble. Montants écrits avec la devise (« 199,00 $ CA »).
+- Le serveur refuse de vendre l'accès à vie si le prix Stripe configuré n'est pas exactement
+  199,00 $ CAD, ponctuel et actif (`priceProblem`).
+- Remboursement ou contestation d'un ancien paiement mensuel : n'enlève plus un accès à vie acheté ensuite.
+- Documents commerciaux et rentabilité à jour. Voir PAYMENT_PRICING.md.
+
+## Administration
+- **Supprimé** : la page web « Canalix Admin » (`docs/admin/`), son test Playwright, et la connexion par mot de passe partagé.
+- **Ajouté dans Canalix** :
+  - accès discret (10 appuis sur le logo dans À propos) ;
+  - connexion Supabase Auth avec TOTP obligatoire ;
+  - tableau de bord complet (7 onglets) ;
+  - bouton « Télé » pour revenir à l'app sans se déconnecter.
+- **Serveur** : chaque appel vérifié (jeton Supabase Auth, UUID enregistré, courriel vérifié, aal2, session ouverte et non révoquée).
+- Nouvelles actions `session`, `initialize`, `store` (achats Apple et Google), `tech`.
+- Migration `20261206000000_admin_unique.sql` :
+  - `admin_identity` (une ligne, RLS) ;
+  - `admin_initialize` (une seule fois) ;
+  - `admin_authorize` ;
+  - `admin_recover` (propriétaire seulement).
+- Nouveau secret serveur `ADMIN_EMAIL`. `ADMIN_PASSWORD` et `ADMIN_TOTP_SECRET` ne servent plus.
+- Documents : CANALIX_ADMIN_INTEGRATION.md, ADMIN_SECURITY.md, ADMIN_SETUP.md, ADMIN_RECOVERY.md.

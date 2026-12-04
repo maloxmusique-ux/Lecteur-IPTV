@@ -62,7 +62,7 @@ Pour chacun : **Offre de lancement > Essai gratuit > 1 semaine**, tous les pays.
 Nom affiché (fr) : « Canalix mensuel », « Canalix 3 mois », etc.
 Ajouter une capture de l'écran des forfaits (exigée pour la révision des achats).
 
-Achat intégré **non consommable** : `canalix_lifetime`, 39,99 $, nom « Canalix à vie ».
+Achat intégré **non consommable** : `canalix_lifetime`, 199,00 $ CA, nom « Canalix à vie » (prix V3.2, à régler dans App Store Connect).
 
 Programme pour petites entreprises : s'y inscrire (commission 15 % au lieu de 30 %).
 
@@ -162,7 +162,7 @@ Abonnements : créer 4 abonnements avec ces ID, chacun avec un forfait de base r
 | `canalix_yearly` | annuel | 19,99 $ |
 
 Sur chaque forfait de base : **Offre > Essai gratuit 7 jours**, admissibilité « nouveaux clients ».
-Produit intégré (unique) : `canalix_lifetime`, 39,99 $.
+Produit intégré (unique) : `canalix_lifetime`, 199,00 $ CA (prix V3.2, à régler dans la Play Console).
 
 ### Contenu de l'app (Règles > Contenu de l'app)
 - **Politique de confidentialité** : https://maloxmusique-ux.github.io/Lecteur-IPTV/confidentialite.html

@@ -25,6 +25,7 @@ git commit -m "Cle publique des licences" && git push
 2. `supabase/migrations/20261203000000_securite_v3.sql`
 3. `supabase/migrations/20261204000000_v3_1.sql`
 4. `supabase/migrations/20261205000000_v3_2.sql`
+5. `supabase/migrations/20261206000000_admin_unique.sql` (administrateur unique, voir ADMIN_SETUP.md)
 
 Contrôles :
 - `select * from admin_stats;` répond une ligne ;
@@ -35,8 +36,9 @@ Contrôles :
 |---|---|
 | `LICENSE_ED25519_PRIVATE_KEY` (dernière ligne du fichier privé) | Oui : sans lui, aucune licence (503) |
 | `LICENSE_ED25519_PUBLIC_KEY` (clé publique de l'étape 2) | Conseillé : détecte une erreur de copie |
-| `ADMIN_PASSWORD` (10 caractères ou plus), `ADMIN_TOTP_SECRET` | Oui / conseillé |
-| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_*` (2,99 / 7,99 / 12,99 / 19,99 / 39,99 CAD) | Pour Stripe |
+| `ADMIN_EMAIL` (ton adresse, pour l'initialisation unique de l'administrateur) | Oui |
+| `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET` | Ne servent plus en V3.2 (à supprimer après ADMIN_SETUP.md, étape 7) |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_*` (2,99 / 7,99 / 12,99 / 19,99 / **199,00** CAD ; nouveau prix à vie, voir PAYMENT_PRICING.md) | Pour Stripe |
 | `GOOGLE_SERVICE_ACCOUNT`, `GOOGLE_RTDN_TOKEN` | Pour Google Play |
 | `TRIALS_PER_IP` (3), `TRIALS_PER_IP_MONTH` (6), `TV_NETWORKS_PER_DAY` (4) | Non (valeurs par défaut) |
 
@@ -59,9 +61,14 @@ curl -s -X POST $URL -H 'Content-Type: application/json' \
   pas fiables (KNOWN_ISSUES_V3_2, K9).
 - Supprimer l'appareil de test : même commande avec `"action":"delete"`.
 
+## 6 bis. Administrateur
+Suivre ADMIN_SETUP.md (réglages Auth, compte, `ADMIN_EMAIL`, initialisation dans l'app). Ne fusionner
+sur `main` (ce qui retire l'ancienne page web) qu'après l'initialisation.
+
 ## 7. Branchements externes
 Comme DEPLOYMENT_V2.md, section 6 : webhook Stripe et ses 9 événements, notifications Apple V2,
-Pub/Sub Google. Tout en mode test d'abord.
+Pub/Sub Google. Tout en mode test d'abord. Prix à vie à 199,00 $ CA dans Stripe, App Store
+Connect et Google Play (PAYMENT_PRICING.md).
 
 ## 8. Compilations
 La CI compile après l'étape 2. Essai personnel sur un iPhone sans clé, en mode test (jamais en

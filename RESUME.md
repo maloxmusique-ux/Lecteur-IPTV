@@ -95,7 +95,7 @@ Choix faits ensemble :
 ### Ajouté le 1er novembre 2026 (version 4 : abonnements)
 Modèle choisi par Léandre : **app gratuite à télécharger, accès payant par appareil, aucune chaîne fournie** (comme IBO Player / TiviMate).
 - **Essai gratuit de 7 jours** au premier lancement, sans carte. Bandeau « Essai gratuit : encore X jours » en haut. Après l'essai, la lecture ouvre l'écran des forfaits (les menus restent accessibles).
-- **Forfaits (CAD)** : Mensuel 2,99 $, 3 mois 7,99 $, 6 mois 12,99 $, Annuel 19,99 $ (mis en avant), À vie 39,99 $. Renouvellement automatique pour 1 à 12 mois.
+- **Forfaits (CAD)** : Mensuel 2,99 $, 3 mois 7,99 $, 6 mois 12,99 $, Annuel 19,99 $ (mis en avant), À vie 199,00 $ (paiement unique, depuis la V3.2 ; les accès à vie vendus 39,99 $ restent à vie). Renouvellement automatique pour 1 à 12 mois.
 - **Un abonnement = un appareil.** L'app génère une « adresse MAC » unique (les vraies MAC ne sont plus lisibles sur iPhone/Android) + un secret privé, gardés dans `device.json` (hors sauvegardes).
 - **Annulation très visible** : sur l'écran des forfaits (« Sans engagement », « Annulable à tout moment en 1 clic »), et dans Réglages > Mon abonnement avec un gros bouton rouge, confirmation claire, date de fin d'accès, bouton « Réactiver ». Reçus listés.
 - **Aide et contact** : 7 questions fréquentes + bouton « Nous écrire » (courriel prérempli avec l'adresse MAC).
@@ -107,7 +107,7 @@ Modèle choisi par Léandre : **app gratuite à télécharger, accès payant par
 ### Version 5 (1er novembre 2026) : nom Canalix, codes cadeaux, portail
 - **Nom : Canalix** (« StreamFlow » était déjà pris par d'autres apps IPTV). Nom en boutique : « Canalix IPTV Player ». Domaines libres au 1er nov. 2026 : `canalixtv.com`, `getcanalix.com` (à acheter). Identifiant d'app partout : `com.canalixtv.app`. Exécutable Windows : `canalix.exe`. Fichiers publiés : `Canalix-windows.zip`, `Canalix-android.apk`, `Canalix-macos.zip`. Le paquet Dart garde le nom interne `streamflow` (invisible). Au premier lancement, les données de l'ancienne app StreamFlow sont copiées automatiquement (`services/migrate.dart`).
 - **Codes cadeaux** : 1, 3, 6, 12 mois ou à vie. Bouton « J'ai un code » sur l'écran des forfaits et dans Mon abonnement. Un accès offert ne se renouvelle jamais (rien à annuler, rien de prélevé) ; une durée s'ajoute à un accès offert déjà en cours. En mode test : `TEST-1M`, `TEST-12M`, `TEST-VIE`. Serveur : tables `promo_codes` et `redemptions`, action `redeem` de la fonction `license`.
-- **Portail de Léandre** : `docs/admin/index.html`, en ligne à https://maloxmusique-ux.github.io/Lecteur-IPTV/admin/ (non référencé par Google, s'ajoute à l'écran d'accueil de l'iPhone comme une app). Créer des codes (durée, nombre, personnes par code, note), activer une adresse MAC directement, retirer un accès offert, désactiver un code, voir les appareils et les revenus. Protégé par le secret Supabase `ADMIN_PASSWORD` (fonction `admin`). Mode démo sans serveur. Aucun compte client à gérer.
+- **Administration (V3.2)** : intégrée à Canalix (Réglages > À propos, 10 appuis sur le logo, puis compte Supabase Auth + TOTP vérifié par le serveur). L'ancienne page web `docs/admin/` (« Canalix Admin ») est retirée. Ancienne description du portail web : Créer des codes (durée, nombre, personnes par code, note), activer une adresse MAC directement, retirer un accès offert, désactiver un code, voir les appareils et les revenus. Protégé par le secret Supabase `ADMIN_PASSWORD` (fonction `admin`). Mode démo sans serveur. Aucun compte client à gérer.
 - **VPN** : écarté (coûteux, responsabilité légale, et les fournisseurs IPTV bloquent souvent les VPN). À la place :
 - **Identifiants chiffrés** : les sources (URL, utilisateurs, mots de passe) sont chiffrées en AES-256-GCM (`services/vault.dart`), clé dans le trousseau du système (`flutter_secure_storage`). Les anciennes sources en clair sont chiffrées au démarrage. La sauvegarde exporte les sources en clair pour pouvoir les restaurer ailleurs.
 - **Enregistrements récurrents** : en appuyant sur « Enregistrer », choix « Une seule fois », « Chaque fois qu'elle passe » (même titre sur la même chaîne, trouvé dans le guide, 8 jours à l'avance) ou « Chaque semaine » (même jour, même heure ; heures exactes reprises du guide si dispo). Section « Séries d'enregistrement » dans l'onglet Enregistrements avec « Arrêter la série ». Une diffusion annulée à la main ne revient pas. Code : `RecRule` dans `services/recorder.dart`.
@@ -183,7 +183,7 @@ lib/
   services/cast.dart           Protocole Chromecast
   ui/widgets/                  Tuile de chaîne, affiche, logo, code parental
 supabase/                    Serveur de licences (tables, fonctions license, stripe-webhook, admin)
-docs/admin/index.html        Portail administrateur de Léandre (en ligne, /admin/)
+lib/admin/                   Administration intégrée (connexion, tableau de bord), V3.2
 test/parsers_test.dart         Tests des parseurs
 test/features_test.dart        Tests des nouvelles fonctions et des traductions
 ```
