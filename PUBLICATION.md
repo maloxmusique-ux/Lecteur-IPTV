@@ -62,7 +62,10 @@ Pour chacun : **Offre de lancement > Essai gratuit > 1 semaine**, tous les pays.
 Nom affiché (fr) : « Canalix mensuel », « Canalix 3 mois », etc.
 Ajouter une capture de l'écran des forfaits (exigée pour la révision des achats).
 
-Achat intégré **non consommable** : `canalix_lifetime`, 199,00 $ CA, nom « Canalix à vie » (prix V3.2, à régler dans App Store Connect).
+Achat intégré **non consommable** : `canalix_lifetime`, 199,00 $ CA, nom « Canalix à vie » (créé le 4 décembre 2026, id 6842789565, 148 pays sans l'Union européenne).
+
+### Codes cadeaux (codes d'offre Apple)
+Offre « Canalix a vie offert » sur `canalix_lifetime` : gratuite, tous les clients admissibles, 148 pays. Après l'approbation de l'app : ouvrir l'offre et créer un **code personnalisé** (un seul code à donner à plusieurs personnes, nombre maximal d'utilisations au choix) ou des codes à usage unique. La personne l'entre dans Canalix > Mon abonnement > « Utiliser un code » (feuille officielle d'Apple), ou par le lien https://apps.apple.com/redeem?ctx=offercodes&id=6842781843&code=CODE . Apple refuse de créer ces codes avant l'approbation.
 
 Programme pour petites entreprises : s'y inscrire (commission 15 % au lieu de 30 %).
 
@@ -103,18 +106,19 @@ Programme pour petites entreprises : s'y inscrire (commission 15 % au lieu de 30
 jamais de « 10 000 chaînes » ou « chaînes gratuites ». C'est la première cause de refus des lecteurs IPTV.
 
 ### Notes pour l'examinateur (App Review Information > Notes)
-> Canalix is a video player for playlists the user already owns (M3U, HLS, Xtream Codes).
-> The app does not provide, sell or link to any content.
-> To test without a playlist: open the Sources tab and tap "Essayer avec la démonstration"
-> (Try the demo). It adds a playlist of royalty-free test streams (Apple BipBop, Blender
-> open movies) hosted at https://maloxmusique-ux.github.io/Lecteur-IPTV/demo.m3u
-> Subscriptions use In-App Purchase only (7-day free trial as an introductory offer).
-> No account is required. Restore Purchases is on the plans screen and in Settings > My subscription.
-> Data deletion: Settings > "Supprimer mes données" (Delete my data) erases the device record on
-> our server (trial, subscription status, payment history) and all data on the device. Store
-> subscriptions are cancelled in the Apple account; the screen links to Manage Subscriptions.
-> Local network access is only used to find Chromecast devices and the user's own Canalix
-> "home recorder" (another device of the user running Canalix on the same Wi-Fi).
+Texte inscrit dans App Store Connect le 4 décembre 2026 :
+
+> Canalix is a video player for playlists the user already owns (M3U, HLS, Xtream Codes). The app does not provide, sell or link to any content.
+>
+> HOW TO TEST: open the Sources tab and tap "Essayer avec la démonstration" (Try the demo). It adds a playlist of royalty-free test streams (Apple BipBop, Blender open movies) hosted at https://maloxmusique-ux.github.io/Lecteur-IPTV/demo.m3u . No account or login is required.
+>
+> PURCHASES: In-App Purchase only. Auto-renewable subscriptions in the group "Canalix Premium" (monthly, 3 months, 6 months, yearly), each with a 7-day free trial as an introductory offer, and one non-consumable "Canalix à vie" (lifetime). The plans screen shows price, duration, trial, auto-renewal terms, links to Terms of Use and Privacy Policy, and a "Restaurer mes achats" (Restore Purchases) button. Settings > Mon abonnement also has Restore and Manage Subscriptions. The "Utiliser un code" button opens Apple's offer code redemption sheet (presentCodeRedemptionSheet); there is no other code or unlock mechanism in this version.
+>
+> DATA DELETION: Settings > "Supprimer mes données" (Delete my data) erases the device record on our server (trial, subscription status, purchase history) and all data on the device. Store subscriptions are cancelled in the Apple account; the screen links to Manage Subscriptions.
+>
+> LOCAL NETWORK: only used to find Chromecast devices and the user's own Canalix "home recorder" (another device of the same user running Canalix on the same Wi-Fi).
+>
+> DEVELOPER ADMIN (disclosed per guideline 2.3.1): Settings > About contains a sign-in screen reserved for the developer (opened by tapping the logo 10 times). It requires the developer's own Supabase account, password and TOTP code, verified by our server against a single registered account; it gives no access to anyone else. It is used by the developer to view statistics and handle support cases for device records. Customers cannot buy or unlock anything through it. Normal users never see it.
 
 Connexion requise : **Non**.
 
