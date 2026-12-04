@@ -13,6 +13,7 @@ import '../services/home_recorder.dart';
 import '../services/license.dart';
 import '../services/recorder.dart';
 import 'legal_screen.dart';
+import '../admin/admin_login_screen.dart';
 
 void _open(String url) =>
     launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
@@ -51,8 +52,10 @@ class AboutScreen extends StatelessWidget {
         children: [
           const SizedBox(height: 12),
           Center(
-            child: Image.asset('assets/icon/icon.png',
-                width: 72, height: 72, cacheWidth: 216),
+            child: _Logo(
+              child: Image.asset('assets/icon/icon.png',
+                  width: 72, height: 72, cacheWidth: 216),
+            ),
           ),
           const SizedBox(height: 10),
           Center(
@@ -350,4 +353,41 @@ class _ErasedScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Logo de l'ecran A propos. Dix activations rapides (doigt, souris, ou OK
+/// de la telecommande Android TV) ouvrent l'ecran de connexion administrateur.
+/// Ce geste ne protege rien : il evite seulement d'afficher un bouton
+/// « Administrateur » aux clients. L'acces reste verifie par le serveur.
+class _Logo extends StatefulWidget {
+  const _Logo({required this.child});
+  final Widget child;
+  @override
+  State<_Logo> createState() => _LogoState();
+}
+
+class _LogoState extends State<_Logo> {
+  final List<DateTime> _taps = [];
+
+  void _tap() {
+    final now = DateTime.now();
+    _taps
+      ..add(now)
+      ..removeWhere((t) => now.difference(t) > const Duration(seconds: 6));
+    if (_taps.length >= 10) {
+      _taps.clear();
+      openAdmin(context);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: _tap,
+        customBorder: const CircleBorder(),
+        // Aucun retour visuel : un client ne remarque rien.
+        splashColor: Colors.transparent,
+        highlightColor: Colors.transparent,
+        hoverColor: Colors.transparent,
+        child: Padding(padding: const EdgeInsets.all(4), child: widget.child),
+      );
 }

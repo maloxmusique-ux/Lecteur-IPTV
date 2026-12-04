@@ -12,6 +12,8 @@ import '../services/recorder.dart';
 import '../services/reminders.dart';
 import '../state/app_state.dart';
 import '../state/settings.dart';
+import '../admin/admin_login_screen.dart';
+import '../admin/admin_session.dart';
 import 'about_screen.dart';
 import 'legal_screen.dart';
 import 'navigation.dart';
@@ -582,6 +584,18 @@ class SettingsView extends StatelessWidget {
               }
             },
           ),
+
+          // Visible seulement pour l'administrateur deja reconnu par le serveur
+          // sur cet appareil. Aucun client ne voit cette ligne.
+          if (context.watch<AdminSession>().isAdmin) ...[
+            section('Administration'),
+            ListTile(
+              leading: const Icon(Icons.admin_panel_settings_outlined),
+              title: const Text('Tableau de bord'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => openAdmin(context),
+            ),
+          ],
 
           // ------------------------------------------ A propos
           section(tr('settings.about')),

@@ -10,6 +10,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:provider/provider.dart';
 
+import 'admin/admin_session.dart';
 import 'l10n/i18n.dart';
 import 'player/player_engine.dart';
 import 'services/eraser.dart';
@@ -55,6 +56,10 @@ Future<void> main(List<String> args) async {
   final recorder = RecordingService(settings);
   await recorder.init();
   final license = LicenseService();
+  // Session administrateur : relue seulement si elle existe sur cet appareil
+  // (aucun appel reseau ; rien ne change pour un utilisateur ordinaire).
+  final admin = AdminSession();
+  unawaited(admin.load());
   await license.init();
   // Enregistreur maison (cet appareil enregistre pour les autres ecrans,
   // ou cet ecran envoie ses enregistrements a l'enregistreur).
@@ -102,6 +107,7 @@ Future<void> main(List<String> args) async {
         ChangeNotifierProvider.value(value: license),
         ChangeNotifierProvider.value(value: homeServer),
         ChangeNotifierProvider.value(value: homeClient),
+        ChangeNotifierProvider.value(value: admin),
       ],
       child: const CanalixApp(),
     ),
