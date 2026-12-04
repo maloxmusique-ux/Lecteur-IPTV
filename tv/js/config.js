@@ -6,7 +6,7 @@ window.CANALIX_CONFIG = {
   testMode: false,
   // Cles publiques Ed25519 des licences signees (identiques a
   // lib/config/license_keys.dart). Vide = la tele refuse tout acces.
-  licensePubKeys: [],
+  licensePubKeys: ['F8kkomA5r3b1N314sJmdtoN39C_VP9Vic4V6Tqva0Uc'],
   pages: 'https://maloxmusique-ux.github.io/Lecteur-IPTV',
   trialDays: 7,
 };

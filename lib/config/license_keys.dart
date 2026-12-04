@@ -11,4 +11,4 @@
 ///
 /// Liste vide = version de production impossible : la compilation de la CI
 /// echoue et l'app refuse tout acces (jamais de licence non verifiee).
-const licensePublicKeys = <String>[];
+const licensePublicKeys = <String>['F8kkomA5r3b1N314sJmdtoN39C_VP9Vic4V6Tqva0Uc'];
