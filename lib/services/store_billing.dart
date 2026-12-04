@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
+import 'package:in_app_purchase_storekit/in_app_purchase_storekit.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../config/brand.dart';
@@ -129,6 +130,19 @@ class StoreBilling extends ChangeNotifier {
   Future<bool> restore() async {
     await refresh();
     return entitled != null;
+  }
+
+  /// Codes d'offre Apple (crees dans App Store Connect) : feuille officielle
+  /// d'Apple pour entrer le code. L'achat gratuit arrive ensuite comme un
+  /// achat normal, verifie par le serveur. Aucun code maison sur iPhone
+  /// (regle 3.1.1 d'Apple).
+  static bool get canRedeemCode => Brand.store == 'apple' && Platform.isIOS;
+
+  Future<void> redeemCode() async {
+    if (!canRedeemCode) return;
+    await _iap
+        .getPlatformAddition<InAppPurchaseStoreKitPlatformAddition>()
+        .presentCodeRedemptionSheet();
   }
 
   /// Gerer ou annuler l'abonnement dans la boutique.

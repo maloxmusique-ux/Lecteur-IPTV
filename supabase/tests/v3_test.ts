@@ -134,3 +134,10 @@ Deno.test("remboursement : un ancien paiement mensuel ne retire jamais un acces 
   assertEquals(chargeRevokes("monthly", "monthly"), "revoke");
   assertEquals(chargeRevokes("yearly", null), "revoke");
 });
+
+Deno.test("essai : iPhone et iPad = essai de l'App Store seulement, pas d'essai serveur", async () => {
+  const { serverTrial } = await import("../functions/_shared/common.ts");
+  assertEquals(serverTrial("ios"), false);
+  assertEquals(serverTrial("iOS"), false);
+  for (const p of ["android", "macos", "windows", "tizen", "webos", "linux", ""]) assertEquals(serverTrial(p), true, p);
+});

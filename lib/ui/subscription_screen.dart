@@ -135,7 +135,10 @@ class _PaywallScreenState extends State<PaywallScreen> {
                       ? tr('pay.offline')
                       : expired
                       ? (info.plan == null
-                          ? tr('pay.trialOver')
+                          // iPhone : l'essai de 7 jours est celui de l'App Store.
+                          ? tr(Brand.store == 'apple' && info.trialNote == null
+                              ? 'pay.appleTrialTitle'
+                              : 'pay.trialOver')
                           : tr('pay.subOver'))
                       : (info.status == LicenseStatus.trial
                           ? tr('pay.trialLeft', [info.trialDaysLeft])
@@ -238,8 +241,14 @@ class _PaywallScreenState extends State<PaywallScreen> {
                         },
                         icon: const Icon(Icons.restore_rounded),
                         label: Text(tr('pay.restore')),
-                      )
-                    else ...[
+                      ),
+                    if (lic.store != null && StoreBilling.canRedeemCode)
+                      TextButton.icon(
+                        onPressed: () => lic.store!.redeemCode(),
+                        icon: const Icon(Icons.redeem_rounded),
+                        label: Text(tr('pay.redeemCode')),
+                      ),
+                    if (lic.store == null) ...[
                       TextButton.icon(
                         onPressed: () async {
                           await lic.refresh();

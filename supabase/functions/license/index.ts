@@ -9,7 +9,7 @@
 //  - les codes cadeaux sont consommes en une seule operation SQL ;
 //  - les achats Apple / Google sont verifies par le serveur.
 import {
-  cors, db, json, must, PLANS, priceFor, priceProblem, sha256, stripe,
+  cors, db, json, must, PLANS, priceFor, priceProblem, serverTrial, sha256, stripe,
 } from "../_shared/common.ts";
 import { ipHash, LicenseKeyError, licenseKeyId, licensePublicKey, sha256hex, signLicense } from "../_shared/security.ts";
 import { appleTransaction, googlePurchase, type StoreState } from "../_shared/stores.ts";
@@ -118,7 +118,9 @@ async function register(ip: string, mac: string, hash: string, platform: string,
     .order("trial_ends_at", { ascending: true }).limit(1));
   let trialEnds: string;
   let note: string | null = null;
-  if (seen && seen.length) {
+  if (!serverTrial(platform)) {
+    trialEnds = new Date().toISOString(); // essai de l'App Store, rien a noter ici
+  } else if (seen && seen.length) {
     trialEnds = seen[0].trial_ends_at; // essai deja utilise sur cet appareil
     if (new Date(trialEnds).getTime() <= Date.now()) note = "already_used";
   } else {
