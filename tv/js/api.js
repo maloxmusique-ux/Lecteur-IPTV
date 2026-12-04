@@ -71,7 +71,9 @@ var Api = (function () {
       var l = lines[i].trim();
       if (l.indexOf('#EXTINF') === 0) {
         var attr = function (k) { var m = l.match(new RegExp(k + '="([^"]*)"')); return m ? m[1] : ''; };
-        var comma = l.lastIndexOf(',');
+        // Premiere virgule hors des guillemets : le nom peut contenir des virgules.
+        var comma = -1, q = false;
+        for (var j = 0; j < l.length; j++) { var ch = l.charAt(j); if (ch === '"') q = !q; else if (ch === ',' && !q) { comma = j; break; } }
         cur = { name: comma >= 0 ? l.slice(comma + 1).trim() : '', logo: attr('tvg-logo'), group: attr('group-title'), epg: attr('tvg-id') };
       } else if (l && l[0] !== '#' && cur) {
         cur.url = l;

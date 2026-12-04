@@ -38,7 +38,8 @@ Catalog parseM3u(String content) {
       for (final m in _attr.allMatches(line)) {
         attrs[m.group(1)!.toLowerCase()] = m.group(2)!;
       }
-      // Le nom est apres la derniere virgule situee hors des guillemets.
+      // Le nom est apres la premiere virgule situee hors des guillemets
+      // (il peut lui-meme contenir des virgules).
       name = _extractTitle(line);
     } else if (line.startsWith('#EXTGRP:')) {
       extGroup = line.substring(8).trim();
@@ -84,16 +85,15 @@ Catalog parseM3u(String content) {
 
 String _extractTitle(String line) {
   var inQuote = false;
-  var lastComma = -1;
   for (var i = 0; i < line.length; i++) {
     final c = line.codeUnitAt(i);
     if (c == 0x22) {
       inQuote = !inQuote;
     } else if (c == 0x2C && !inQuote) {
-      lastComma = i;
+      return line.substring(i + 1).trim();
     }
   }
-  return lastComma == -1 ? '' : line.substring(lastComma + 1).trim();
+  return '';
 }
 
 /// Les M3U exportes par les serveurs Xtream contiennent /movie/ et /series/.

@@ -28,7 +28,7 @@ http://srv/3.m3u8
       expect(tf1.group, 'France');
       expect(tf1.headers['User-Agent'], 'MyUA');
 
-      expect(c.movies.first.name, 'avec virgule');
+      expect(c.movies.first.name, 'Film, avec virgule');
       expect(c.movies.first.group, 'VOD, Action');
       expect(c.live[1].group, 'Divers');
       expect(c.groups[ContentType.live], ['France', 'Divers']);
