@@ -146,13 +146,19 @@ class _PaywallScreenState extends State<PaywallScreen> {
                   style: theme.textTheme.headlineSmall,
                 ),
                 const SizedBox(height: 6),
-                Text(info.needsOnline ? tr('pay.offlineText') : tr('pay.what'),
+                Text(
+                    info.needsOnline
+                        ? tr('pay.offlineText')
+                        : tr(Brand.storeBilling ? 'pay.whatStore' : 'pay.what'),
                     style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant)),
-                const SizedBox(height: 6),
-                Text(tr('pay.oneDevice'),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant)),
+                // Boutiques : l'abonnement suit le compte Apple ou Google.
+                if (!Brand.storeBilling) ...[
+                  const SizedBox(height: 6),
+                  Text(tr('pay.oneDevice'),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant)),
+                ],
                 if (info.trialNote != null && info.plan == null) ...[
                   const SizedBox(height: 8),
                   Text(tr(info.trialNote == 'network_limit' ? 'pay.trialNetwork' : 'pay.trialUsed'),
@@ -889,7 +895,11 @@ class TrialBanner extends StatelessWidget {
               Expanded(
                 child: Text(
                   expired
-                      ? tr('banner.expired')
+                      ? tr(Brand.store == 'apple' &&
+                              info.plan == null &&
+                              info.trialNote == null
+                          ? 'banner.appleTrial'
+                          : 'banner.expired')
                       : tr('banner.trial', [info.trialDaysLeft]),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

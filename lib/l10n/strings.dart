@@ -728,6 +728,12 @@ const Map<String, List<String>> kStrings = {
   'pay.subOver': ['Ton abonnement est terminé', 'Your subscription has ended', 'Tu suscripción ha terminado', 'Sua assinatura terminou'],
   'pay.trialLeft': ['Essai gratuit : encore {0} jour(s)', 'Free trial: {0} day(s) left', 'Prueba gratuita: quedan {0} día(s)', 'Teste grátis: {0} dia(s) restante(s)'],
   'pay.choose': ['Choisis ton forfait', 'Choose your plan', 'Elige tu plan', 'Escolha seu plano'],
+  'pay.whatStore': [
+    'L\'abonnement débloque toutes les fonctions du lecteur. Aucune chaîne n\'est fournie : tu utilises tes propres sources.',
+    'The subscription unlocks every feature of the player. No channels are provided: you use your own sources.',
+    'La suscripción desbloquea todas las funciones del reproductor. No se incluye ningún canal: usas tus propias fuentes.',
+    'A assinatura desbloqueia todos os recursos do player. Nenhum canal é fornecido: você usa suas próprias fontes.',
+  ],
   'pay.what': [
     'Tu paies pour utiliser le lecteur sur cet appareil. Aucune chaîne n\'est fournie : tu utilises tes propres sources.',
     'You pay to use the player on this device. No channels are provided: you use your own sources.',
@@ -799,6 +805,7 @@ const Map<String, List<String>> kStrings = {
   'sub.testRestart': ['Recommencer l\'essai', 'Restart trial', 'Reiniciar la prueba', 'Reiniciar o teste'],
   'sub.testEnd': ['Terminer l\'essai', 'End trial', 'Terminar la prueba', 'Encerrar o teste'],
   'banner.trial': ['Essai gratuit : encore {0} jour(s)', 'Free trial: {0} day(s) left', 'Prueba gratuita: quedan {0} día(s)', 'Teste grátis: {0} dia(s) restante(s)'],
+  'banner.appleTrial': ['7 jours gratuits : choisis un forfait pour commencer', '7 days free: choose a plan to start', '7 días gratis: elige un plan para empezar', '7 dias grátis: escolha um plano para começar'],
   'banner.expired': ['Essai terminé : choisis un forfait pour continuer à regarder', 'Trial ended: choose a plan to keep watching', 'Prueba terminada: elige un plan para seguir viendo', 'Teste encerrado: escolha um plano para continuar assistindo'],
 
   // --------------------------------------------------------------- Aide
