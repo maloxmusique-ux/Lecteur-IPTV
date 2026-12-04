@@ -35,6 +35,7 @@ class FakeServer {
   bool initialized;
   final List<http.Request> requests = [];
   int refreshes = 0;
+  String? passwordSet;
   bool refreshDead = false;
   bool revoked = false;
   String? userEmail;
@@ -90,6 +91,19 @@ class FakeServer {
       });
     }
     if (p.endsWith('/challenge')) return _json({'id': 'ch1'});
+    if (p.endsWith('/auth/v1/verify') && body['token_hash'] != null) {
+      if (body['token_hash'] != 'jeton-invitation') {
+        return _json({'error_code': 'otp_expired'}, 403);
+      }
+      return _json({'access_token': 'invite-1', 'user': {}});
+    }
+    if (p.endsWith('/auth/v1/user') && r.method == 'PUT') {
+      if (r.headers['Authorization'] != 'Bearer invite-1') {
+        return _json({'error_code': 'bad_jwt'}, 401);
+      }
+      passwordSet = body['password'] as String?;
+      return _json({'id': 'u1'});
+    }
     if (p.endsWith('/verify')) {
       if (body['code'] != '123456') {
         return _json({'error_code': 'mfa_verification_failed'}, 422);
@@ -428,4 +442,37 @@ void main() {
       );
     },
   );
+
+  test('premiere connexion : lien d\'invitation, nouveau mot de passe, puis TOTP', () async {
+    final s = FakeServer();
+    final a = session(s, MemStore());
+    await expectLater(
+      a.setPasswordFromLink('https://p.supabase.co/auth/v1/verify?token=jeton-invitation&type=invite', 'proprio@exemple.ca', 'court'),
+      throwsA(isA<AdminError>()),
+    );
+    await a.setPasswordFromLink(
+      'https://p.supabase.co/auth/v1/verify?token=jeton-invitation&type=invite&redirect_to=http://localhost:3000',
+      'proprio@exemple.ca',
+      'bon-mot-de-passe',
+    );
+    expect(s.passwordSet, 'bon-mot-de-passe');
+    expect(a.step, AdminStep.mfaCode);
+    expect(a.isAdmin, isFalse);
+    final b = session(FakeServer(), MemStore());
+    await expectLater(
+      b.setPasswordFromLink('https://exemple.ca/autre', 'proprio@exemple.ca', 'bon-mot-de-passe'),
+      throwsA(isA<AdminError>()),
+    );
+  });
+
+  test('premiere connexion : adresse apres ouverture du lien (#access_token)', () async {
+    final s = FakeServer();
+    final a = session(s, MemStore());
+    await a.setPasswordFromLink(
+      'http://localhost:3000/#access_token=invite-1&expires_in=3600&type=invite',
+      'proprio@exemple.ca',
+      'bon-mot-de-passe',
+    );
+    expect(s.passwordSet, 'bon-mot-de-passe');
+  });
 }

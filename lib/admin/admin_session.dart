@@ -120,6 +120,10 @@ class AdminSession extends ChangeNotifier {
           ? await _http
                 .delete(uri, headers: h)
                 .timeout(const Duration(seconds: 15))
+          : method == 'PUT'
+          ? await _http
+                .put(uri, headers: h, body: jsonEncode(body ?? {}))
+                .timeout(const Duration(seconds: 15))
           : await _http
                 .post(uri, headers: h, body: jsonEncode(body ?? {}))
                 .timeout(const Duration(seconds: 15));
@@ -162,6 +166,54 @@ class AdminSession extends ChangeNotifier {
     _expires = DateTime.now().add(Duration(seconds: exp - 60));
     final user = j['user'];
     if (user is Map) email = user['email'] as String? ?? email;
+  }
+
+  /// Premiere connexion : lien d'invitation (ou de reinitialisation) recu par
+  /// courriel. Accepte le lien du courriel (.../auth/v1/verify?token=...) ou
+  /// l'adresse affichee apres l'avoir ouvert (#access_token=...). Le mot de
+  /// passe choisi est envoye seulement a Supabase Auth, puis la connexion
+  /// normale continue (TOTP). Ne donne aucun droit : le serveur verifie
+  /// toujours l'UUID de l'administrateur.
+  Future<void> setPasswordFromLink(
+    String link,
+    String mail,
+    String password,
+  ) async {
+    final raw = link.trim();
+    if (password.length < 12) {
+      throw AdminError('Choisis un mot de passe d\'au moins 12 caractères.');
+    }
+    Uri uri;
+    try {
+      uri = Uri.parse(raw);
+    } catch (_) {
+      throw AdminError('Lien non reconnu. Colle le lien reçu par courriel.');
+    }
+    final frag = Uri.splitQueryString(uri.fragment);
+    String? access =
+        frag['access_token'] ?? uri.queryParameters['access_token'];
+    if (access == null) {
+      final tokenHash = uri.queryParameters['token'];
+      final type = uri.queryParameters['type'] ?? 'invite';
+      if (tokenHash == null || !uri.path.contains('/auth/v1/verify')) {
+        throw AdminError('Lien non reconnu. Colle le lien reçu par courriel.');
+      }
+      final j = await _auth(
+        'verify',
+        body: {'type': type, 'token_hash': tokenHash},
+      );
+      access = j['access_token'] as String?;
+    }
+    if (access == null) {
+      throw AdminError('Lien expiré. Demande une nouvelle invitation.');
+    }
+    await _auth(
+      'user',
+      token: access,
+      method: 'PUT',
+      body: {'password': password},
+    );
+    await signIn(mail, password);
   }
 
   /// Etape 1 : courriel et mot de passe (Supabase Auth).

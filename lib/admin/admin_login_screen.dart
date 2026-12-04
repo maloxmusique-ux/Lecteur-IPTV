@@ -31,6 +31,9 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
   final _mail = TextEditingController();
   final _pass = TextEditingController();
   final _code = TextEditingController();
+  final _link = TextEditingController();
+  final _pass2 = TextEditingController();
+  bool _firstTime = false;
   bool _busy = false;
   String? _error;
 
@@ -39,6 +42,8 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
     _mail.dispose();
     _pass.dispose();
     _code.dispose();
+    _link.dispose();
+    _pass2.dispose();
     super.dispose();
   }
 
@@ -116,6 +121,14 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
     );
   }
 
+  Future<void> _firstTimeSubmit(AdminSession s) async {
+    if (_pass.text != _pass2.text) {
+      setState(() => _error = 'Les deux mots de passe sont différents.');
+      return;
+    }
+    await _run(() => s.setPasswordFromLink(_link.text, _mail.text, _pass.text));
+  }
+
   Widget _passwordForm(AdminSession s) => AutofillGroup(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -126,21 +139,67 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
           keyboardType: TextInputType.emailAddress,
           decoration: const InputDecoration(labelText: 'Courriel'),
         ),
+        if (_firstTime) ...[
+          const SizedBox(height: 12),
+          TextField(
+            controller: _link,
+            keyboardType: TextInputType.url,
+            decoration: const InputDecoration(
+              labelText: 'Lien reçu par courriel',
+              helperText: 'Colle le lien de l\'invitation, ou l\'adresse affichée après l\'avoir ouvert.',
+              helperMaxLines: 3,
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         TextField(
           controller: _pass,
           obscureText: true,
-          autofillHints: const [AutofillHints.password],
-          decoration: const InputDecoration(labelText: 'Mot de passe'),
-          onSubmitted: (_) =>
-              _busy ? null : _run(() => s.signIn(_mail.text, _pass.text)),
+          autofillHints: [
+            _firstTime ? AutofillHints.newPassword : AutofillHints.password,
+          ],
+          decoration: InputDecoration(
+            labelText: _firstTime
+                ? 'Nouveau mot de passe (12 caractères ou plus)'
+                : 'Mot de passe',
+          ),
+          onSubmitted: (_) => _busy || _firstTime
+              ? null
+              : _run(() => s.signIn(_mail.text, _pass.text)),
         ),
+        if (_firstTime) ...[
+          const SizedBox(height: 12),
+          TextField(
+            controller: _pass2,
+            obscureText: true,
+            autofillHints: const [AutofillHints.newPassword],
+            decoration: const InputDecoration(
+              labelText: 'Confirme le mot de passe',
+            ),
+          ),
+        ],
         const SizedBox(height: 20),
         FilledButton(
           onPressed: _busy
               ? null
-              : () => _run(() => s.signIn(_mail.text, _pass.text)),
-          child: const Text('Continuer'),
+              : () => _firstTime
+                    ? _firstTimeSubmit(s)
+                    : _run(() => s.signIn(_mail.text, _pass.text)),
+          child: Text(_firstTime ? 'Créer le mot de passe' : 'Continuer'),
+        ),
+        const SizedBox(height: 8),
+        TextButton(
+          onPressed: _busy
+              ? null
+              : () => setState(() {
+                  _firstTime = !_firstTime;
+                  _error = null;
+                }),
+          child: Text(
+            _firstTime
+                ? 'J\'ai déjà un mot de passe'
+                : 'Première connexion (lien d\'invitation)',
+          ),
         ),
       ],
     ),
