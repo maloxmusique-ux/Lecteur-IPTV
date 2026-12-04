@@ -19,6 +19,7 @@ $RUNAS "$PGBIN/pg_ctl" -D "$DIR/data" -o "-p $PORT -k $DIR -c listen_addresses=1
 trap '$RUNAS "$PGBIN/pg_ctl" -D "$DIR/data" -m immediate stop >/dev/null 2>&1; rm -rf "$DIR"' EXIT
 export PGTEST_URL="postgres://postgres@127.0.0.1:$PORT/postgres"
 psql -q "$PGTEST_URL" -c "create role anon; create role authenticated; create role service_role;" >/dev/null
+psql -q -v ON_ERROR_STOP=1 "$PGTEST_URL" -f supabase/tests/auth_stub.sql >/dev/null
 for f in supabase/migrations/*.sql; do psql -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse -c "set client_min_messages=warning" "$PGTEST_URL" -f "$f" >/dev/null; done
 # Deuxieme passage : les migrations doivent etre rejouables.
 for f in supabase/migrations/*.sql; do psql -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse -c "set client_min_messages=warning" "$PGTEST_URL" -f "$f" >/dev/null; done
