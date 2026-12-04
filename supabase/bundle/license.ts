@@ -51,6 +51,12 @@ export function priceProblem(
   return null;
 }
 
+/** iPhone et iPad : l'essai de 7 jours est l'offre de lancement de l'App
+ *  Store (sur les abonnements), pas un essai du serveur (sinon 14 jours). */
+export function serverTrial(platform: string): boolean {
+  return !/^ios\b/i.test(String(platform ?? "").trim());
+}
+
 /** Un remboursement ou une contestation retire-t-il l'acces actuel ?
  *  Un acces a vie (199 $) n'est retire que si c'est le paiement a vie
  *  lui-meme qui est rembourse ou conteste, jamais pour un ancien paiement
@@ -851,7 +857,9 @@ async function register(ip: string, mac: string, hash: string, platform: string,
     .order("trial_ends_at", { ascending: true }).limit(1));
   let trialEnds: string;
   let note: string | null = null;
-  if (seen && seen.length) {
+  if (!serverTrial(platform)) {
+    trialEnds = new Date().toISOString(); // essai de l'App Store, rien a noter ici
+  } else if (seen && seen.length) {
     trialEnds = seen[0].trial_ends_at; // essai deja utilise sur cet appareil
     if (new Date(trialEnds).getTime() <= Date.now()) note = "already_used";
   } else {
