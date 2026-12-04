@@ -54,11 +54,11 @@ class _Initials extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final letters = name
-        .split(RegExp(r'\s+'))
-        .where((w) => w.isNotEmpty)
+    // Seulement des lettres et des chiffres : « Sintel (Blender) » = « SB ».
+    final letters = RegExp(r'[\p{L}\p{N}]+', unicode: true)
+        .allMatches(name)
         .take(2)
-        .map((w) => w.characters.first.toUpperCase())
+        .map((m) => m.group(0)!.characters.first.toUpperCase())
         .join();
     final hue = (name.hashCode % 360).abs().toDouble();
     return DecoratedBox(
