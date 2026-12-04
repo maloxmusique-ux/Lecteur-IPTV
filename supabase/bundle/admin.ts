@@ -28,10 +28,43 @@ export const PLANS: Record<string, { months: number }> = {
   lifetime: { months: 0 },
 };
 
+/** Prix Stripe conforme au forfait ? Null si oui, sinon la raison.
+ *  Le prix facture doit etre exactement celui affiche (devise CAD, montant,
+ *  paiement unique pour l'acces a vie, periode pour les abonnements). */
+export function priceProblem(
+  plan: string,
+  pr: { currency: string; unit_amount: number | null; active?: boolean; recurring?: { interval: string; interval_count: number } | null },
+): string | null {
+  const months = PLANS[plan]?.months;
+  if (months === undefined) return `${plan}: forfait inconnu`;
+  if (pr.active === false) return `${plan}: prix Stripe archive`;
+  if (pr.currency !== "cad") return `${plan}: devise ${pr.currency} au lieu de cad`;
+  if (pr.unit_amount !== PLAN_CENTS[plan]) return `${plan}: ${pr.unit_amount} au lieu de ${PLAN_CENTS[plan]}`;
+  const recurring = months > 0;
+  if (recurring !== !!pr.recurring) return `${plan}: type de prix incorrect`;
+  if (recurring) {
+    const r = pr.recurring!;
+    const m = r.interval === "year" ? r.interval_count * 12 : r.interval === "month" ? r.interval_count : -1;
+    if (m !== months) return `${plan}: periode ${r.interval_count} ${r.interval} au lieu de ${months} mois`;
+  }
+  return null;
+}
+
+/** Un remboursement ou une contestation retire-t-il l'acces actuel ?
+ *  Un acces a vie (199 $) n'est retire que si c'est le paiement a vie
+ *  lui-meme qui est rembourse ou conteste, jamais pour un ancien paiement
+ *  mensuel. Paiement introuvable sur un acces a vie : a examiner par
+ *  l'administrateur (journal), pas de retrait automatique. */
+export function chargeRevokes(licensePlan: string | null | undefined, paymentPlan: string | null | undefined): "revoke" | "keep" | "review" {
+  if (licensePlan !== "lifetime") return "revoke";
+  if (paymentPlan === "lifetime") return "revoke";
+  return paymentPlan ? "keep" : "review";
+}
+
 /** Prix annonces dans l'app (cents, dollars canadiens). Ne pas modifier
  *  sans changer aussi lib/config/brand.dart (Plan) et les boutiques. */
 export const PLAN_CENTS: Record<string, number> = {
-  monthly: 299, quarterly: 799, semiannual: 1299, yearly: 1999, lifetime: 3999,
+  monthly: 299, quarterly: 799, semiannual: 1299, yearly: 1999, lifetime: 19900, // 199,00 $ CA (V3.2) ; les acces a vie deja vendus restent a vie
 };
 
 /** Identifiant Stripe du prix d'un forfait (variables STRIPE_PRICE_MONTHLY...). */
@@ -290,7 +323,8 @@ async function hmacKey(info: string) {
   return crypto.subtle.importKey("raw", await hkdf(info), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 }
 
-/** Jeton de session du portail (12 h), lie a l'empreinte du mot de passe :
+/** (Ancien portail web, retire en V3.2 : plus appele par la fonction admin,
+ *  garde pour les tests de non-regression.) Jeton de session (12 h) :
  *  changer ADMIN_PASSWORD deconnecte toutes les sessions. */
 export async function newSession(passHash: string, hours = 12): Promise<string> {
   const exp = Date.now() + hours * 3600_000;
@@ -407,17 +441,122 @@ function logUnavailable(kind: string) {
   console.error(`limite de requetes indisponible (${kind}) : requete refusee`);
 }
 
-// ---- admin/index.ts ----
-// Portail administrateur : tableau de bord, codes cadeaux, licences,
-// historique et journal des actions.
+// ---- _shared/admin_auth.ts ----
+// Autorisation de l'administrateur unique (V3.2).
 //
-// Securite (V2) :
-//  - connexion par mot de passe (secret ADMIN_PASSWORD) et, si le secret
-//    ADMIN_TOTP_SECRET existe, code a 6 chiffres d'une app d'authentification ;
-//  - blocage apres 10 echecs en 15 min par adresse (50 au total) ;
-//  - session signee de 12 h : le mot de passe n'est envoye qu'a la connexion ;
-//  - chaque action qui modifie quelque chose est inscrite au journal ;
-//  - aucune cle secrete dans le portail (il ne connait que la cle publique).
+// Chaque appel du tableau de bord porte le jeton de session Supabase Auth de
+// l'administrateur (en-tete Authorization: Bearer). Le serveur :
+//  1. fait valider le jeton par Supabase Auth (signature, expiration,
+//     compte existant) : getUser ;
+//  2. verifie que le jeton appartient bien a ce compte et a ete obtenu avec
+//     le TOTP (aal2) ;
+//  3. demande a la base (admin_authorize) si cet UUID est l'administrateur
+//     enregistre, courriel verifie, TOTP verifie, session encore ouverte et
+//     non revoquee.
+// Une erreur a n'importe quelle etape = refus (jamais d'acces par defaut).
+// Un courriel ecrit dans un profil n'est jamais une preuve : seul l'UUID
+// enregistre dans admin_identity compte.
+
+export interface AuthUser {
+  id: string;
+  email: string | null;
+  email_confirmed_at: string | null;
+}
+export interface Claims {
+  sub: string;
+  session_id: string;
+  aal: string;
+  iat: number;
+  exp: number;
+}
+export interface AuthDeps {
+  getUser(jwt: string): Promise<AuthUser | null>;
+  rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: { message?: string } | null }>;
+}
+export type AuthResult =
+  | { ok: true; user: AuthUser; claims: Claims }
+  | { ok: false; reason: string; user?: AuthUser; claims?: Claims };
+
+/** Lit les champs du jeton SANS le croire : sa validite est verifiee par
+ *  Supabase Auth (getUser) avant tout usage. */
+export function jwtClaims(jwt: string): Claims | null {
+  const parts = jwt.split(".");
+  if (parts.length !== 3) return null;
+  try {
+    const b = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const c = JSON.parse(atob(b + "=".repeat((4 - (b.length % 4)) % 4)));
+    if (typeof c.sub !== "string" || typeof c.session_id !== "string" || typeof c.iat !== "number") return null;
+    return { sub: c.sub, session_id: c.session_id, aal: String(c.aal ?? ""), iat: c.iat, exp: Number(c.exp ?? 0) };
+  } catch (_) {
+    return null;
+  }
+}
+
+export function bearer(req: Request): string {
+  const h = req.headers.get("authorization") ?? "";
+  return h.toLowerCase().startsWith("bearer ") ? h.slice(7).trim() : "";
+}
+
+/** Identite seule (jeton valide), sans exiger d'etre l'administrateur. */
+export async function identify(deps: AuthDeps, jwt: string): Promise<AuthResult> {
+  if (!jwt) return { ok: false, reason: "no_token" };
+  const claims = jwtClaims(jwt);
+  if (!claims) return { ok: false, reason: "bad_token" };
+  let user: AuthUser | null;
+  try {
+    user = await deps.getUser(jwt);
+  } catch (_) {
+    return { ok: false, reason: "unavailable" };
+  }
+  if (!user) return { ok: false, reason: "bad_token" };
+  if (user.id !== claims.sub) return { ok: false, reason: "bad_token" };
+  if (claims.exp && claims.exp * 1000 < Date.now()) return { ok: false, reason: "bad_token" };
+  return { ok: true, user, claims };
+}
+
+export async function authorize(deps: AuthDeps, jwt: string): Promise<AuthResult> {
+  const who = await identify(deps, jwt);
+  if (!who.ok) return who;
+  const { user, claims } = who;
+  if (!user.email_confirmed_at) return { ok: false, reason: "email_not_verified", user, claims };
+  if (claims.aal !== "aal2") return { ok: false, reason: "mfa_required", user, claims };
+  let res: { data: unknown; error: { message?: string } | null };
+  try {
+    res = await deps.rpc("admin_authorize", { p_user_id: user.id, p_session_id: claims.session_id, p_iat: claims.iat });
+  } catch (_) {
+    return { ok: false, reason: "unavailable", user, claims };
+  }
+  if (res.error) return { ok: false, reason: "unavailable", user, claims };
+  if (res.data !== "ok") return { ok: false, reason: typeof res.data === "string" ? res.data : "unavailable", user, claims };
+  return { ok: true, user, claims };
+}
+
+/** Code HTTP et message pour un refus (rien qui aide un intrus). */
+export function refusal(reason: string): { status: number; error: string } {
+  switch (reason) {
+    case "unavailable":
+      return { status: 503, error: "Service momentanément indisponible. Réessaie plus tard." };
+    case "no_token":
+    case "bad_token":
+    case "session_revoked":
+      return { status: 401, error: "session" };
+    case "mfa_required":
+      return { status: 403, error: "mfa_required" };
+    default:
+      return { status: 403, error: "Accès refusé." };
+  }
+}
+
+// ---- admin/index.ts ----
+// Administration de Canalix (tableau de bord integre a l'app) : statistiques,
+// codes cadeaux, licences, historique et journal des actions.
+//
+// Securite (V3.2) : un seul administrateur, identifie par l'UUID de son compte
+// Supabase Auth (table admin_identity), avec courriel verifie et TOTP (aal2).
+// Chaque appel est verifie ici, cote serveur (voir _shared/admin_auth.ts) :
+// masquer un bouton dans l'app n'est jamais une protection. Aucun mot de
+// passe partage, aucune cle secrete dans l'app.
+
 
 
 
@@ -425,8 +564,8 @@ const MAC = /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/;
 // Sans 0/O, 1/I/L : faciles a dicter et a taper avec une telecommande.
 const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const DURATIONS = [0, 1, 3, 6, 12];
-const FAILS_PER_IP = 10;
-const FAILS_GLOBAL = 50;
+const REFUSED_PER_IP = 10;
+const REFUSED_GLOBAL = 50;
 const WINDOW_MS = 15 * 60_000;
 
 function newCode(): string {
@@ -445,18 +584,6 @@ function pretty(code: string): string {
   return `${code.slice(0, 7)}-${code.slice(7, 11)}-${code.slice(11)}`;
 }
 
-function sameText(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let d = 0;
-  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return d === 0;
-}
-
-async function passHash(): Promise<string | null> {
-  const expected = Deno.env.get("ADMIN_PASSWORD") ?? "";
-  return expected.length < 10 ? null : await sha256(expected);
-}
-
 /** Pagination : page (0...), taille 10 a 200 (50 par defaut). */
 function paging(body: Record<string, unknown>) {
   const size = Math.min(200, Math.max(10, Math.floor(Number(body.size ?? 50)) || 50));
@@ -464,18 +591,34 @@ function paging(body: Record<string, unknown>) {
   return { from: page * size, to: page * size + size - 1, page, size };
 }
 
+/** Supabase Auth valide le jeton (signature, expiration, compte). */
+const deps: AuthDeps = {
+  async getUser(jwt) {
+    const { data, error } = await db.auth.getUser(jwt);
+    if (error) {
+      // Jeton refuse par Supabase Auth = pas d'utilisateur ; panne = exception.
+      if ((error.status ?? 500) >= 500) throw new Error("auth indisponible");
+      return null;
+    }
+    const u = data.user;
+    return u ? { id: u.id, email: u.email ?? null, email_confirmed_at: u.email_confirmed_at ?? null } : null;
+  },
+  rpc: (f, a) => db.rpc(f, a),
+};
+
+/** Courriel prevu pour l'initialisation (secret ADMIN_EMAIL, jamais dans l'app). */
+function setupEmail(): string {
+  return (Deno.env.get("ADMIN_EMAIL") ?? "").trim().toLowerCase();
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", {
-      headers: { ...cors, "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-admin-session" },
+      headers: { ...cors, "Access-Control-Allow-Headers": "authorization, apikey, content-type" },
     });
   }
-  const ph = await passHash();
-  if (!ph) return json({ error: "Le mot de passe ADMIN_PASSWORD n'est pas configuré (10 caractères minimum)." }, 503);
-
   const ip = await ipHash(req);
-  // Limite generale (base, atomique) : par adresse et au total, en plus du
-  // blocage des connexions ratees. Le total ne depend d'aucun en-tete.
+  // Limite generale (base, atomique) : par adresse et au total.
   // Base indisponible : 503 explicite, jamais d'acces par defaut.
   const lim = await checkLimits((f, a) => db.rpc(f, a), [
     { key: `adm:ip:${ip}`, limit: 120, windowSeconds: 60 },
@@ -487,58 +630,127 @@ Deno.serve(async (req) => {
   if (lim === "limited") return json({ error: "Trop de requêtes, réessaie dans une minute." }, 429);
   const body = await req.json().catch(() => ({}));
   const action = String(body.action ?? "");
+  const jwt = bearer(req);
 
   const audit = async (what: string, target: string | null, detail: Record<string, unknown> = {}) => {
     await db.from("admin_audit").insert({ action: what, target, detail, ip_hash: ip });
   };
 
+  /** Trop de refus recents depuis cette adresse (ou au total) ? */
+  const tooManyRefusals = async () => {
+    const since = new Date(Date.now() - WINDOW_MS).toISOString();
+    const { count: mine } = must(await db.from("admin_attempts").select("id", { count: "exact", head: true })
+      .eq("ip_hash", ip).eq("ok", false).gte("created_at", since));
+    const { count: all } = must(await db.from("admin_attempts").select("id", { count: "exact", head: true })
+      .eq("ok", false).gte("created_at", since));
+    return (mine ?? 0) >= REFUSED_PER_IP || (all ?? 0) >= REFUSED_GLOBAL;
+  };
+  const refuse = async (reason: string) => {
+    const r = refusal(reason);
+    if (reason !== "unavailable") {
+      await db.from("admin_attempts").insert({ ip_hash: ip, ok: false });
+      await audit("admin_refused", null, { reason, action });
+      await new Promise((res) => setTimeout(res, 600));
+    }
+    return json({ error: r.error }, r.status);
+  };
+
   try {
-    // ------------------------------------------------------------ Connexion
-    if (action === "login") {
-      const since = new Date(Date.now() - WINDOW_MS).toISOString();
-      const { count: mine } = must(await db.from("admin_attempts").select("id", { count: "exact", head: true })
-        .eq("ip_hash", ip).eq("ok", false).gte("created_at", since));
-      const { count: all } = must(await db.from("admin_attempts").select("id", { count: "exact", head: true })
-        .eq("ok", false).gte("created_at", since));
-      if ((mine ?? 0) >= FAILS_PER_IP || (all ?? 0) >= FAILS_GLOBAL) {
-        return json({ error: "Trop d'essais. Réessaie dans 15 minutes." }, 429);
+    if (await tooManyRefusals()) return json({ error: "Trop d'essais refusés. Réessaie dans 15 minutes." }, 429);
+
+    // ------------------------------------------- Initialisation unique
+    if (action === "initialize") {
+      const who = await identify(deps, jwt);
+      if (!who.ok) return await refuse(who.reason);
+      const expected = setupEmail();
+      if (!expected) return json({ error: "Le secret ADMIN_EMAIL n'est pas configuré sur le serveur." }, 503);
+      if ((who.user.email ?? "").toLowerCase() !== expected) return await refuse("not_admin");
+      const { data, error } = await db.rpc("admin_initialize", {
+        p_user_id: who.user.id, p_email: expected, p_session_id: who.claims.session_id, p_ip_hash: ip,
+      });
+      if (error) {
+        const m = error.message ?? "";
+        if (m.includes("already_initialized")) {
+          await audit("admin_init_refused", null, { reason: "already_initialized" });
+          return json({ error: "L'administrateur est déjà initialisé. Cette opération est verrouillée." }, 409);
+        }
+        if (m.includes("email_not_verified")) return json({ error: "Vérifie d'abord ton adresse courriel (lien reçu par courriel)." }, 403);
+        if (m.includes("mfa")) return json({ error: "mfa_required" }, 403);
+        if (m.includes("email_mismatch") || m.includes("unknown_user")) return await refuse("not_admin");
+        throw new Error(m);
       }
-      const given = await sha256(String(body.password ?? ""));
-      const totp = Deno.env.get("ADMIN_TOTP_SECRET");
-      let ok = sameText(given, ph);
-      if (ok && totp) {
-        // Un code ne sert qu'une fois (pas de rejeu d'un code intercepte).
-        const step = await totpStep(totp, String(body.otp ?? ""));
-        ok = step !== null && !(await db.from("admin_totp_used").insert({ step })).error;
-        await db.from("admin_totp_used").delete().lt("created_at", new Date(Date.now() - 86400000).toISOString());
-      }
-      must(await db.from("admin_attempts").insert({ ip_hash: ip, ok }));
-      // Menage : on ne garde que 30 jours de tentatives.
-      await db.from("admin_attempts").delete().lt("created_at", new Date(Date.now() - 30 * 86400000).toISOString());
-      // Journal des actions : 2 ans au plus (politique de confidentialite).
-      await db.from("admin_audit").delete().lt("created_at", new Date(Date.now() - 730 * 86400000).toISOString());
-      if (!ok) {
-        await new Promise((r) => setTimeout(r, 800));
-        return json({ error: totp ? "Mot de passe ou code incorrect." : "Mot de passe incorrect.", otp: !!totp }, 401);
-      }
-      await audit("login", null);
-      return json({ token: await newSession(ph), otp: !!totp });
+      must(await db.from("admin_attempts").insert({ ip_hash: ip, ok: true }));
+      return json({ ok: true, initialized: (data as { initialized?: boolean })?.initialized === true });
     }
 
-    // Lecture obligatoire : une erreur ici ne doit pas faire accepter une
-    // session deconnectee par « Se deconnecter partout ».
-    const { data: rev } = must(await db.from("admin_state").select("value").eq("key", "revoked_before").maybeSingle());
-    const revokedBefore = Number(rev?.value ?? 0);
-    if (!(await checkSession(req.headers.get("x-admin-session") ?? "", ph, revokedBefore))) {
-      return json({ error: "session" }, 401);
+    // ------------------------------- Tout le reste : administrateur seulement
+    const auth = await authorize(deps, jwt);
+    if (!auth.ok) {
+      // Avant l'initialisation, seul le compte prevu (courriel verifie egal au
+      // secret ADMIN_EMAIL) apprend qu'il peut initialiser.
+      if (action === "session" && auth.reason === "not_initialized" && auth.user?.email_confirmed_at &&
+        setupEmail() && (auth.user.email ?? "").toLowerCase() === setupEmail()) {
+        return json({ admin: false, setup: true, mfa: auth.claims?.aal === "aal2" });
+      }
+      if (action === "session" && auth.reason === "mfa_required") return json({ error: "mfa_required" }, 403);
+      return await refuse(auth.reason);
     }
 
     switch (action) {
+      case "session": {
+        // Appele par l'app juste apres la connexion : connexion journalisee.
+        must(await db.from("admin_attempts").insert({ ip_hash: ip, ok: true }));
+        await audit("login", null, { session: auth.claims.session_id.slice(0, 8) });
+        // Menage : 30 jours de tentatives, 2 ans de journal.
+        await db.from("admin_attempts").delete().lt("created_at", new Date(Date.now() - 30 * 86400000).toISOString());
+        await db.from("admin_audit").delete().lt("created_at", new Date(Date.now() - 730 * 86400000).toISOString());
+        return json({ admin: true, email: auth.user.email });
+      }
+
       case "logout": {
-        // Deconnecte toutes les sessions ouvertes (tous les appareils).
+        // Deconnecte toutes les sessions administrateur (tous les appareils) :
+        // date de revocation + fermeture des sessions chez Supabase Auth.
         must(await db.from("admin_state").upsert({ key: "revoked_before", value: Date.now(), updated_at: new Date().toISOString() }));
+        try { await db.auth.admin.signOut(jwt, "global"); } catch (_) { /* la date de revocation suffit */ }
         await audit("logout", null);
         return json({ ok: true });
+      }
+
+      case "tech": {
+        // Informations techniques : etat de la configuration, sans aucune valeur secrete.
+        const has = (k: string) => (Deno.env.get(k) ?? "").length > 0;
+        let keyId: string | null = null;
+        try { keyId = await licenseKeyId(); } catch (_) { keyId = null; }
+        const [att, lastLogin, admin] = await Promise.all([
+          db.from("admin_attempts").select("ok, created_at").order("created_at", { ascending: false }).limit(20),
+          db.from("admin_audit").select("created_at").eq("action", "login").order("created_at", { ascending: false }).limit(1),
+          db.from("admin_identity").select("initialized_at, recovered_at").single(),
+        ]);
+        for (const x of [att, lastLogin, admin]) must(x);
+        return json({
+          serverTime: new Date().toISOString(),
+          licenseKeyId: keyId,
+          secrets: {
+            licensePrivateKey: has("LICENSE_ED25519_PRIVATE_KEY"), licensePublicKey: has("LICENSE_ED25519_PUBLIC_KEY"),
+            stripe: has("STRIPE_SECRET_KEY"), stripeWebhook: has("STRIPE_WEBHOOK_SECRET"),
+            stripeLifetimePrice: has("STRIPE_PRICE_LIFETIME"), google: has("GOOGLE_SERVICE_ACCOUNT"),
+            googleRtdn: has("GOOGLE_RTDN_TOKEN"), adminEmail: has("ADMIN_EMAIL"),
+          },
+          adminInitializedAt: admin.data?.initialized_at ?? null,
+          adminRecoveredAt: admin.data?.recovered_at ?? null,
+          lastLogin: lastLogin.data?.[0]?.created_at ?? null,
+          attempts: att.data ?? [],
+        });
+      }
+
+      case "store": {
+        // Achats App Store et Google Play verifies par le serveur.
+        const { from, to, page, size } = paging(body);
+        let q = db.from("store_purchases").select("store, product_id, plan, mac, expires_at, revoked, auto_renew, environment, updated_at", { count: "exact" })
+          .order("updated_at", { ascending: false }).range(from, to);
+        if (body.store === "apple" || body.store === "google") q = q.eq("store", body.store);
+        const { data, count } = must(await q);
+        return json({ purchases: data ?? [], total: count ?? 0, page, size });
       }
 
       case "stats": {
@@ -551,6 +763,15 @@ Deno.serve(async (req) => {
           db.from("devices").select("mac", { count: "exact", head: true }).not("suspended_at", "is", null),
         ]);
         for (const x of [st, rev, plat, revPlat, susp]) must(x);
+        const nowIso = new Date().toISOString();
+        const storeCount = async (store: string, revoked: boolean) => {
+          let q = db.from("store_purchases").select("id", { count: "exact", head: true }).eq("store", store).eq("revoked", revoked);
+          if (!revoked) q = q.or(`expires_at.is.null,expires_at.gt.${nowIso}`);
+          return must(await q).count ?? 0;
+        };
+        const [appleActive, googleActive, appleRefunded, googleRefunded] = await Promise.all([
+          storeCount("apple", false), storeCount("google", false), storeCount("apple", true), storeCount("google", true),
+        ]);
         const n = (v: unknown) => Number(v ?? 0);
         const s0 = st.data!, r0 = rev.data!;
         return json({
@@ -562,6 +783,7 @@ Deno.serve(async (req) => {
           revenueByPlatform: Object.fromEntries((revPlat.data ?? []).map((p) => [p.platform, n(p.cents)])),
           revenueMonth: n(r0.month), revenueYear: n(r0.year), revenueTotal: n(r0.total),
           revenueLifetime: n(r0.lifetime), refunds: n(r0.refunds), disputed: n(r0.disputed),
+          store: { appleActive, googleActive, appleRefunded, googleRefunded },
         });
       }
 

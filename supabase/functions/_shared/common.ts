@@ -45,6 +45,17 @@ export function priceProblem(
   return null;
 }
 
+/** Un remboursement ou une contestation retire-t-il l'acces actuel ?
+ *  Un acces a vie (199 $) n'est retire que si c'est le paiement a vie
+ *  lui-meme qui est rembourse ou conteste, jamais pour un ancien paiement
+ *  mensuel. Paiement introuvable sur un acces a vie : a examiner par
+ *  l'administrateur (journal), pas de retrait automatique. */
+export function chargeRevokes(licensePlan: string | null | undefined, paymentPlan: string | null | undefined): "revoke" | "keep" | "review" {
+  if (licensePlan !== "lifetime") return "revoke";
+  if (paymentPlan === "lifetime") return "revoke";
+  return paymentPlan ? "keep" : "review";
+}
+
 /** Prix annonces dans l'app (cents, dollars canadiens). Ne pas modifier
  *  sans changer aussi lib/config/brand.dart (Plan) et les boutiques. */
 export const PLAN_CENTS: Record<string, number> = {

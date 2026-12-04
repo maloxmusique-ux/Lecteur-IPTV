@@ -34,7 +34,6 @@ step "deno test" deno test -A supabase/tests/
 step "PostgreSQL reel (concurrence)" bash tool/test_db.sh
 step "licence tele" node tv/test/license.test.js
 step "navigation tele (jsdom)" bash -c "cd tv/test && (test -d node_modules || npm install --silent) && node nav.test.js"
-step "portail (Playwright)" bash -c "node tool/test_portal.js > test-results/logs/portail.out 2>&1; cat test-results/logs/portail.out; grep -q 'erreurs: \[\]' test-results/logs/portail.out && grep -q 'levee envoyee une fois: true' test-results/logs/portail.out && grep -q 'plus suspendu: true' test-results/logs/portail.out && echo 'portail : 5 controles reussis'"
 # Attendu : refus tant que la cle de production n'est pas inscrite.
 if python3 tool/check_release_config.py >test-results/logs/config.log 2>&1; then CFG="OK (cles presentes)"; else CFG="REFUSE (cle absente ou invalide)"; fi
 {
@@ -48,7 +47,6 @@ if python3 tool/check_release_config.py >test-results/logs/config.log 2>&1; then
   echo "| Flutter | $FLUTTER |"
   echo "| Deno | $DENO |"
   echo "| Node | $NODE |"
-  echo "| Playwright | $(node -e "console.log(require('playwright/package.json').version)" 2>/dev/null || echo absent) |"
   echo "| jsdom | $(cd tv/test && node -e "console.log(require('jsdom/package.json').version)" 2>/dev/null || echo absent) |"
   echo "| PostgreSQL | $PGV |"
   echo "| Configuration de production (\`python3 tool/check_release_config.py\`) | $CFG |"

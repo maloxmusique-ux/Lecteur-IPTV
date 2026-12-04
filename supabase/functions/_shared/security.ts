@@ -124,7 +124,8 @@ async function hmacKey(info: string) {
   return crypto.subtle.importKey("raw", await hkdf(info), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 }
 
-/** Jeton de session du portail (12 h), lie a l'empreinte du mot de passe :
+/** (Ancien portail web, retire en V3.2 : plus appele par la fonction admin,
+ *  garde pour les tests de non-regression.) Jeton de session (12 h) :
  *  changer ADMIN_PASSWORD deconnecte toutes les sessions. */
 export async function newSession(passHash: string, hours = 12): Promise<string> {
   const exp = Date.now() + hours * 3600_000;

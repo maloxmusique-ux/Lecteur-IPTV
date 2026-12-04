@@ -29,10 +29,43 @@ export const PLANS: Record<string, { months: number }> = {
   lifetime: { months: 0 },
 };
 
+/** Prix Stripe conforme au forfait ? Null si oui, sinon la raison.
+ *  Le prix facture doit etre exactement celui affiche (devise CAD, montant,
+ *  paiement unique pour l'acces a vie, periode pour les abonnements). */
+export function priceProblem(
+  plan: string,
+  pr: { currency: string; unit_amount: number | null; active?: boolean; recurring?: { interval: string; interval_count: number } | null },
+): string | null {
+  const months = PLANS[plan]?.months;
+  if (months === undefined) return `${plan}: forfait inconnu`;
+  if (pr.active === false) return `${plan}: prix Stripe archive`;
+  if (pr.currency !== "cad") return `${plan}: devise ${pr.currency} au lieu de cad`;
+  if (pr.unit_amount !== PLAN_CENTS[plan]) return `${plan}: ${pr.unit_amount} au lieu de ${PLAN_CENTS[plan]}`;
+  const recurring = months > 0;
+  if (recurring !== !!pr.recurring) return `${plan}: type de prix incorrect`;
+  if (recurring) {
+    const r = pr.recurring!;
+    const m = r.interval === "year" ? r.interval_count * 12 : r.interval === "month" ? r.interval_count : -1;
+    if (m !== months) return `${plan}: periode ${r.interval_count} ${r.interval} au lieu de ${months} mois`;
+  }
+  return null;
+}
+
+/** Un remboursement ou une contestation retire-t-il l'acces actuel ?
+ *  Un acces a vie (199 $) n'est retire que si c'est le paiement a vie
+ *  lui-meme qui est rembourse ou conteste, jamais pour un ancien paiement
+ *  mensuel. Paiement introuvable sur un acces a vie : a examiner par
+ *  l'administrateur (journal), pas de retrait automatique. */
+export function chargeRevokes(licensePlan: string | null | undefined, paymentPlan: string | null | undefined): "revoke" | "keep" | "review" {
+  if (licensePlan !== "lifetime") return "revoke";
+  if (paymentPlan === "lifetime") return "revoke";
+  return paymentPlan ? "keep" : "review";
+}
+
 /** Prix annonces dans l'app (cents, dollars canadiens). Ne pas modifier
  *  sans changer aussi lib/config/brand.dart (Plan) et les boutiques. */
 export const PLAN_CENTS: Record<string, number> = {
-  monthly: 299, quarterly: 799, semiannual: 1299, yearly: 1999, lifetime: 3999,
+  monthly: 299, quarterly: 799, semiannual: 1299, yearly: 1999, lifetime: 19900, // 199,00 $ CA (V3.2) ; les acces a vie deja vendus restent a vie
 };
 
 /** Identifiant Stripe du prix d'un forfait (variables STRIPE_PRICE_MONTHLY...). */
@@ -291,7 +324,8 @@ async function hmacKey(info: string) {
   return crypto.subtle.importKey("raw", await hkdf(info), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 }
 
-/** Jeton de session du portail (12 h), lie a l'empreinte du mot de passe :
+/** (Ancien portail web, retire en V3.2 : plus appele par la fonction admin,
+ *  garde pour les tests de non-regression.) Jeton de session (12 h) :
  *  changer ADMIN_PASSWORD deconnecte toutes les sessions. */
 export async function newSession(passHash: string, hours = 12): Promise<string> {
   const exp = Date.now() + hours * 3600_000;

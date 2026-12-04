@@ -9,7 +9,7 @@
 //    (payment_status = paid, ou evenement async_payment_succeeded) ;
 //  - un remboursement complet ou une contestation retire l'acces paye ;
 //  - toute erreur de base de donnees renvoie 500 : Stripe reessaie.
-import { cryptoProvider, db, must, saveSubscription, stripe } from "../_shared/common.ts";
+import { chargeRevokes, cryptoProvider, db, must, saveSubscription, stripe } from "../_shared/common.ts";
 import type Stripe from "npm:stripe@17.7.0";
 
 async function addPayment(p: {
@@ -81,9 +81,24 @@ async function macForCharge(ch: Stripe.Charge): Promise<string | null> {
 }
 
 /** Remboursement complet ou contestation : l'acces paye par Stripe s'arrete. */
-async function withdraw(mac: string, reason: string) {
+async function withdraw(mac: string, reason: string, ch?: Stripe.Charge) {
   const { data: l } = must(await db.from("licenses").select("*").eq("mac", mac).maybeSingle());
   if (!l || l.source !== "stripe") return; // un acces offert ou boutique n'est pas touche
+  if (ch) {
+    // Quel paiement est rembourse ou conteste ? (un ancien mensuel ne retire
+    // jamais un acces a vie achete ensuite)
+    const ids = [ch.payment_intent, ch.id, (ch as unknown as { invoice?: unknown }).invoice]
+      .map((x) => (typeof x === "string" ? x : (x as { id?: string } | null)?.id)).filter((x): x is string => !!x);
+    const { data: pays } = must(await db.from("payments").select("plan").in("id", ids).limit(1));
+    const verdict = chargeRevokes(l.plan, pays?.[0]?.plan ?? null);
+    if (verdict !== "revoke") {
+      must(await db.from("admin_audit").insert({
+        action: verdict === "keep" ? "refund_kept_lifetime" : "refund_review", target: mac,
+        detail: { reason, charge: ch.id },
+      }));
+      return;
+    }
+  }
   if (l.stripe_subscription_id) {
     try { await stripe.subscriptions.cancel(l.stripe_subscription_id); } catch (_) { /* deja termine */ }
   }
@@ -211,18 +226,19 @@ Deno.serve(async (req) => {
           amount_cents: -ch.amount_refunded, currency: ch.currency, receipt_url: null,
         }));
         // Remboursement partiel : geste commercial, l'acces reste.
-        if (ch.refunded) await withdraw(mac, "Rembourse");
+        if (ch.refunded) await withdraw(mac, "Rembourse", ch);
         break;
       }
 
       case "charge.dispute.created": {
         const dp = event.data.object as Stripe.Dispute;
         const chId = typeof dp.charge === "string" ? dp.charge : dp.charge.id;
-        const mac = await macForCharge(await stripe.charges.retrieve(chId));
+        const charge = await stripe.charges.retrieve(chId);
+        const mac = await macForCharge(charge);
         must(await db.from("stripe_disputes").upsert({
           id: dp.id, mac, amount_cents: dp.amount, currency: dp.currency, status: dp.status,
         }));
-        if (mac) await withdraw(mac, "Paiement conteste");
+        if (mac) await withdraw(mac, "Paiement conteste", charge);
         break;
       }
     }

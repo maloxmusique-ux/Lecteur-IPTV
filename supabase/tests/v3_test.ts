@@ -125,3 +125,12 @@ Deno.test("prix Stripe : l'acces a vie doit etre facture 199,00 $ CAD, paiement 
   assertEquals(priceProblem("yearly", { currency: "cad", unit_amount: 1999, recurring: { interval: "year", interval_count: 1 } }), null);
   assert(priceProblem("yearly", { currency: "cad", unit_amount: 1999, recurring: { interval: "month", interval_count: 1 } }));
 });
+
+Deno.test("remboursement : un ancien paiement mensuel ne retire jamais un acces a vie", async () => {
+  const { chargeRevokes } = await import("../functions/_shared/common.ts");
+  assertEquals(chargeRevokes("lifetime", "lifetime"), "revoke"); // l'achat a vie lui-meme
+  assertEquals(chargeRevokes("lifetime", "monthly"), "keep");
+  assertEquals(chargeRevokes("lifetime", null), "review"); // examine par l'administrateur
+  assertEquals(chargeRevokes("monthly", "monthly"), "revoke");
+  assertEquals(chargeRevokes("yearly", null), "revoke");
+});

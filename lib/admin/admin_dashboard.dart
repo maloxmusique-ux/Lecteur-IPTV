@@ -1051,6 +1051,8 @@ class _Audit extends StatelessWidget {
     'disableCode': 'Code désactivé',
     'suspend': 'Appareil suspendu (copie probable)',
     'unsuspend': 'Suspension levée',
+    'refund_kept_lifetime': 'Remboursement d\'un ancien paiement : accès à vie gardé',
+    'refund_review': 'Remboursement à examiner (accès à vie gardé)',
   };
 
   @override
