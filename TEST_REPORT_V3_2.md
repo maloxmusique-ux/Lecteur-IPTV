@@ -58,3 +58,65 @@ Exécution 47214665827 sur `f6b900f` :
 - Aucun paiement réel ou en mode test chez Stripe, Apple ou Google.
 - Aucun déploiement : les fonctions n'ont tourné que dans les tests (logique) et sur une base locale.
 - Comportement des en-têtes d'adresse IP de l'infrastructure Supabase.
+
+---
+
+# 2e partie : administration intégrée et prix à vie
+
+Résultats produits le 4 décembre 2026 (01:57 UTC) par `bash tool/verify.sh` sur le commit
+**`ec472a326cc5ca085b27025e5e74f93e14286538`** (branche `v3.2-admin`, 0 fichier modifié sans
+commit). Aucun résultat repris d'une exécution précédente.
+
+| Suite | Résultat | Détail |
+|---|---|---|
+| `flutter analyze` | Réussi | aucun problème |
+| `flutter test` | Réussi | 113 tests (100 + 13 nouveaux d'administration) |
+| `deno check` (4 fonctions, 4 paquets régénérés identiques) | Réussi | |
+| `deno test -A supabase/tests/` | Réussi | 60 réussis (47 + 13 nouveaux) ; 28 ignorés ici car ils demandent PostgreSQL |
+| `bash tool/test_db.sh` (PostgreSQL 16.15 réel) | Réussi | 28 tests (21 + 7 nouveaux), migrations appliquées deux fois |
+| Licence télé, navigation télé | Réussi | 20 et 9 tests |
+| Configuration de production | Refusée (attendu) | clé publique absente |
+
+Le test Playwright du portail web a été retiré avec le portail.
+
+## Les 20 scénarios demandés
+
+| # | Scénario | Test | Résultat |
+|---|---|---|---|
+| 1-2 | Utilisateur normal : aucune option admin, aucun appel réseau | `test/admin_test.dart` (« 1-2 », « écran À propos ») | Réussi |
+| 3-4 | Accès direct à une action admin : refusé | app : « 3-4 » ; serveur : `admin_auth_test.ts` (aucun jeton, jeton refusé, autre compte) | Réussi |
+| 5-6 | Modifier son rôle (rôle dans le jeton ou le profil, courriel admin dans le profil, 2e compte même courriel) : refusé | `admin_auth_test.ts` « role admin ajouté », `pg/admin_test.ts` « autorisation par UUID » ; écriture dans `admin_identity` refusée à `service_role`, `authenticated`, `anon` | Réussi |
+| 7-10 | Admin : écran secret, Supabase Auth, TOTP, UUID reconnu, panneau ouvert | « 7-10 », « geste discret », `pg` « autorisation » | Réussi (Supabase Auth simulé) |
+| 11-13 | Retour à la télé et retour à l'administration sans reconnexion | « 11-13 », « tableau de bord : 7 onglets… Télé » | Réussi |
+| 12 | Regarder les chaînes en tant qu'admin | La session admin est indépendante de la licence et du lecteur (code), aucune lecture vidéo réelle | Non testé en vrai |
+| 14-15 | Autre adresse avec TOTP valide : refusée | « 14-15 », `pg` « not_admin » | Réussi |
+| 16-17 | 2e initialisation : refusée (même compte, autre compte, 10 simultanées) | « 16-17 », `pg` « initialisation unique », « 10 initialisations simultanées » | Réussi |
+| 18-20 | Déconnexion : sessions fermées, plus d'accès, copie de session refusée | « 18-20 », `pg` « Se déconnecter partout », session supprimée = `session_revoked` | Réussi |
+
+Autres tests :
+- initialisation refusée sans courriel vérifié, sans TOTP, avec une session `aal1` ou un autre courriel ;
+- récupération refusée à `service_role`, sans la phrase de confirmation ou sans TOTP, puis acceptée avec révocation des anciennes sessions ;
+- Supabase Auth ou base en panne = 503, jamais d'accès ;
+- mot de passe faux ; ajout du TOTP au premier passage.
+
+## Prix à vie (199,00 $ CA)
+| Test | Résultat |
+|---|---|
+| App, télé et serveur ont les mêmes montants (19 900 cents à vie, autres inchangés) | Réussi |
+| `Plan.lifetime.price` = « 199,00 $ CA » | Réussi |
+| Prix Stripe à 39,99 $, autre devise, récurrent ou archivé : vente refusée | Réussi |
+| Ancien paiement mensuel remboursé : accès à vie gardé ; paiement à vie remboursé : retiré | Réussi |
+
+## Non testé (impossible ici)
+- **Vrai Supabase Auth** (connexion, TOTP, révocation) : simulé dans les tests de l'app ; le schéma
+  `auth` est imité dans la base de test. Je n'ai pas accès au projet Supabase de Canalix.
+- Aucun déploiement, aucune migration appliquée, aucune initialisation réelle.
+- Aucun paiement réel ni en mode test à 199 $ (Stripe, Apple, Google) ; prix des consoles non vérifiés.
+- Aucun appareil physique (geste sur le logo avec une vraie télécommande Android TV, Trousseau réel).
+
+## Intégration continue (2e partie)
+Exécution 47247897976 (lancée à la main sur la branche `v3.2-admin`, commit `ec472a3`) :
+- analyse et tests : réussi ;
+- serveur (dont PostgreSQL) : réussi ;
+- compilation de contrôle (APK debug en mode test) : réussie ;
+- Android, Windows, Mac et iPhone, télés : échec **voulu** au contrôle « CONFIGURATION DE PRODUCTION INCOMPLETE ».
