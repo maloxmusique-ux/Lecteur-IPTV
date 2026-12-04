@@ -1,5 +1,6 @@
 // Outils de securite partages : empreintes, signature des licences,
 // jetons de session du portail, code a usage unique (TOTP).
+import { serverSecret } from "./secrets.ts";
 
 /** Cle maitresse du serveur : la cle service_role, que seul le serveur
  *  connait. Toutes les autres cles en sont derivees (rien a configurer). */
@@ -65,7 +66,8 @@ export async function keyId(pub: string): Promise<string> {
   return (await sha256hex(`canalix-key:${pub}`)).slice(0, 8);
 }
 
-/** Cle Ed25519 de signature des licences : LICENSE_ED25519_PRIVATE_KEY,
+/** Cle Ed25519 de signature des licences : LICENSE_ED25519_PRIVATE_KEY
+ *  (secret des fonctions ou Supabase Vault, voir secrets.ts),
  *  graine de 32 octets en base64url generee par tool/generate_license_keys.sh.
  *  OBLIGATOIRE : il n'y a aucune cle de secours (ni derivee de la cle
  *  service_role). Absente ou invalide : aucune licence n'est signee.
@@ -76,7 +78,12 @@ export class LicenseKeyError extends Error {}
 
 function licenseKey() {
   signingKey ??= (async () => {
-    const given = Deno.env.get("LICENSE_ED25519_PRIVATE_KEY")?.trim() ?? "";
+    let given = "";
+    try {
+      given = await serverSecret("LICENSE_ED25519_PRIVATE_KEY");
+    } catch {
+      throw new LicenseKeyError("license_key_missing");
+    }
     if (!given) throw new LicenseKeyError("license_key_missing");
     let seed: Uint8Array<ArrayBuffer>;
     try {
@@ -91,7 +98,7 @@ function licenseKey() {
     const priv = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]);
     const jwk = await crypto.subtle.exportKey("jwk", priv);
     const pub = String(jwk.x);
-    const expected = Deno.env.get("LICENSE_ED25519_PUBLIC_KEY")?.trim();
+    const expected = await serverSecret("LICENSE_ED25519_PUBLIC_KEY").catch(() => "");
     if (expected && expected !== pub) throw new LicenseKeyError("license_key_mismatch");
     return { priv, pub, kid: await keyId(pub) };
   })().catch((e) => {

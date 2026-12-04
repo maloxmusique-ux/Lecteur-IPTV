@@ -202,6 +202,53 @@ export function planForMonths(months: number): string {
 // Les acces offerts (codes, portail) sont donnes par les fonctions SQL
 // redeem_and_grant et admin_grant : une transaction avec verrous.
 
+// ---- _shared/secrets.ts ----
+// Secrets du serveur : variables d'environnement des Edge Functions, sinon
+// Supabase Vault (chiffre dans la base), lu par la fonction SQL
+// server_secret, reservee a service_role. Vault permet de configurer le
+// projet sans le role Administrateur du tableau de bord. La valeur n'est
+// jamais journalisee ni renvoyee au client.
+
+const ALLOWED = new Set([
+  "LICENSE_ED25519_PRIVATE_KEY",
+  "LICENSE_ED25519_PUBLIC_KEY",
+  "ADMIN_EMAIL",
+]);
+const TTL_MS = 5 * 60 * 1000;
+const cache = new Map<string, { value: string; at: number }>();
+
+/** Lecture dans Vault (remplacable dans les tests). */
+export let vaultReader = async (name: string): Promise<string> => {
+  const url = Deno.env.get("SUPABASE_URL") ?? "";
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  if (!url || !key) return "";
+  const res = await fetch(`${url}/rest/v1/rpc/server_secret`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: key, Authorization: `Bearer ${key}` },
+    body: JSON.stringify({ p_name: name }),
+  });
+  if (!res.ok) throw new Error("vault_unavailable");
+  const v = await res.json();
+  return typeof v === "string" ? v : "";
+};
+
+export function setVaultReaderForTests(f: (name: string) => Promise<string>) {
+  vaultReader = f;
+  cache.clear();
+}
+
+/** Valeur du secret : environnement d'abord, puis Vault. Vide si absent. */
+export async function serverSecret(name: string): Promise<string> {
+  if (!ALLOWED.has(name)) throw new Error("secret_not_allowed");
+  const env = Deno.env.get(name)?.trim() ?? "";
+  if (env) return env;
+  const hit = cache.get(name);
+  if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
+  const value = (await vaultReader(name)).trim();
+  cache.set(name, { value, at: Date.now() });
+  return value;
+}
+
 // ---- _shared/security.ts ----
 // Outils de securite partages : empreintes, signature des licences,
 // jetons de session du portail, code a usage unique (TOTP).
@@ -270,7 +317,8 @@ export async function keyId(pub: string): Promise<string> {
   return (await sha256hex(`canalix-key:${pub}`)).slice(0, 8);
 }
 
-/** Cle Ed25519 de signature des licences : LICENSE_ED25519_PRIVATE_KEY,
+/** Cle Ed25519 de signature des licences : LICENSE_ED25519_PRIVATE_KEY
+ *  (secret des fonctions ou Supabase Vault, voir secrets.ts),
  *  graine de 32 octets en base64url generee par tool/generate_license_keys.sh.
  *  OBLIGATOIRE : il n'y a aucune cle de secours (ni derivee de la cle
  *  service_role). Absente ou invalide : aucune licence n'est signee.
@@ -281,7 +329,12 @@ export class LicenseKeyError extends Error {}
 
 function licenseKey() {
   signingKey ??= (async () => {
-    const given = Deno.env.get("LICENSE_ED25519_PRIVATE_KEY")?.trim() ?? "";
+    let given = "";
+    try {
+      given = await serverSecret("LICENSE_ED25519_PRIVATE_KEY");
+    } catch {
+      throw new LicenseKeyError("license_key_missing");
+    }
     if (!given) throw new LicenseKeyError("license_key_missing");
     let seed: Uint8Array<ArrayBuffer>;
     try {
@@ -296,7 +349,7 @@ function licenseKey() {
     const priv = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]);
     const jwk = await crypto.subtle.exportKey("jwk", priv);
     const pub = String(jwk.x);
-    const expected = Deno.env.get("LICENSE_ED25519_PUBLIC_KEY")?.trim();
+    const expected = await serverSecret("LICENSE_ED25519_PUBLIC_KEY").catch(() => "");
     if (expected && expected !== pub) throw new LicenseKeyError("license_key_mismatch");
     return { priv, pub, kid: await keyId(pub) };
   })().catch((e) => {
@@ -566,6 +619,7 @@ export function refusal(reason: string): { status: number; error: string } {
 
 
 
+
 const MAC = /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/;
 // Sans 0/O, 1/I/L : faciles a dicter et a taper avec une telecommande.
 const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -612,9 +666,13 @@ const deps: AuthDeps = {
   rpc: (f, a) => db.rpc(f, a),
 };
 
-/** Courriel prevu pour l'initialisation (secret ADMIN_EMAIL, jamais dans l'app). */
-function setupEmail(): string {
-  return (Deno.env.get("ADMIN_EMAIL") ?? "").trim().toLowerCase();
+/** Courriel prevu pour l'initialisation (secret ADMIN_EMAIL ou Vault, jamais dans l'app). */
+async function setupEmail(): Promise<string> {
+  try {
+    return (await serverSecret("ADMIN_EMAIL")).toLowerCase();
+  } catch {
+    return "";
+  }
 }
 
 Deno.serve(async (req) => {
@@ -668,7 +726,7 @@ Deno.serve(async (req) => {
     if (action === "initialize") {
       const who = await identify(deps, jwt);
       if (!who.ok) return await refuse(who.reason);
-      const expected = setupEmail();
+      const expected = await setupEmail();
       if (!expected) return json({ error: "Le secret ADMIN_EMAIL n'est pas configuré sur le serveur." }, 503);
       if ((who.user.email ?? "").toLowerCase() !== expected) return await refuse("not_admin");
       const { data, error } = await db.rpc("admin_initialize", {
@@ -694,8 +752,10 @@ Deno.serve(async (req) => {
     if (!auth.ok) {
       // Avant l'initialisation, seul le compte prevu (courriel verifie egal au
       // secret ADMIN_EMAIL) apprend qu'il peut initialiser.
-      if (action === "session" && auth.reason === "not_initialized" && auth.user?.email_confirmed_at &&
-        setupEmail() && (auth.user.email ?? "").toLowerCase() === setupEmail()) {
+      const setup = action === "session" && auth.reason === "not_initialized" && auth.user?.email_confirmed_at
+        ? await setupEmail()
+        : "";
+      if (setup && (auth.user?.email ?? "").toLowerCase() === setup) {
         return json({ admin: false, setup: true, mfa: auth.claims?.aal === "aal2" });
       }
       if (action === "session" && auth.reason === "mfa_required") return json({ error: "mfa_required" }, 403);
@@ -725,6 +785,10 @@ Deno.serve(async (req) => {
       case "tech": {
         // Informations techniques : etat de la configuration, sans aucune valeur secrete.
         const has = (k: string) => (Deno.env.get(k) ?? "").length > 0;
+        const inVault = async (k: string) => (await serverSecret(k).catch(() => "")).length > 0;
+        const [privOk, pubOk, emailOk] = await Promise.all([
+          inVault("LICENSE_ED25519_PRIVATE_KEY"), inVault("LICENSE_ED25519_PUBLIC_KEY"), inVault("ADMIN_EMAIL"),
+        ]);
         let keyId: string | null = null;
         try { keyId = await licenseKeyId(); } catch (_) { keyId = null; }
         const [att, lastLogin, admin] = await Promise.all([
@@ -737,10 +801,10 @@ Deno.serve(async (req) => {
           serverTime: new Date().toISOString(),
           licenseKeyId: keyId,
           secrets: {
-            licensePrivateKey: has("LICENSE_ED25519_PRIVATE_KEY"), licensePublicKey: has("LICENSE_ED25519_PUBLIC_KEY"),
+            licensePrivateKey: privOk, licensePublicKey: pubOk,
             stripe: has("STRIPE_SECRET_KEY"), stripeWebhook: has("STRIPE_WEBHOOK_SECRET"),
             stripeLifetimePrice: has("STRIPE_PRICE_LIFETIME"), google: has("GOOGLE_SERVICE_ACCOUNT"),
-            googleRtdn: has("GOOGLE_RTDN_TOKEN"), adminEmail: has("ADMIN_EMAIL"),
+            googleRtdn: has("GOOGLE_RTDN_TOKEN"), adminEmail: emailOk,
           },
           adminInitializedAt: admin.data?.initialized_at ?? null,
           adminRecoveredAt: admin.data?.recovered_at ?? null,

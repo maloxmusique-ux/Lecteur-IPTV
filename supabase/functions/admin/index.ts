@@ -8,6 +8,7 @@
 // passe partage, aucune cle secrete dans l'app.
 import { cors, db, json, must, stripe } from "../_shared/common.ts";
 import { ipHash, licenseKeyId } from "../_shared/security.ts";
+import { serverSecret } from "../_shared/secrets.ts";
 import { checkLimits } from "../_shared/ratelimit.ts";
 import { type AuthDeps, authorize, bearer, identify, refusal } from "../_shared/admin_auth.ts";
 
@@ -57,9 +58,13 @@ const deps: AuthDeps = {
   rpc: (f, a) => db.rpc(f, a),
 };
 
-/** Courriel prevu pour l'initialisation (secret ADMIN_EMAIL, jamais dans l'app). */
-function setupEmail(): string {
-  return (Deno.env.get("ADMIN_EMAIL") ?? "").trim().toLowerCase();
+/** Courriel prevu pour l'initialisation (secret ADMIN_EMAIL ou Vault, jamais dans l'app). */
+async function setupEmail(): Promise<string> {
+  try {
+    return (await serverSecret("ADMIN_EMAIL")).toLowerCase();
+  } catch {
+    return "";
+  }
 }
 
 Deno.serve(async (req) => {
@@ -113,7 +118,7 @@ Deno.serve(async (req) => {
     if (action === "initialize") {
       const who = await identify(deps, jwt);
       if (!who.ok) return await refuse(who.reason);
-      const expected = setupEmail();
+      const expected = await setupEmail();
       if (!expected) return json({ error: "Le secret ADMIN_EMAIL n'est pas configuré sur le serveur." }, 503);
       if ((who.user.email ?? "").toLowerCase() !== expected) return await refuse("not_admin");
       const { data, error } = await db.rpc("admin_initialize", {
@@ -139,8 +144,10 @@ Deno.serve(async (req) => {
     if (!auth.ok) {
       // Avant l'initialisation, seul le compte prevu (courriel verifie egal au
       // secret ADMIN_EMAIL) apprend qu'il peut initialiser.
-      if (action === "session" && auth.reason === "not_initialized" && auth.user?.email_confirmed_at &&
-        setupEmail() && (auth.user.email ?? "").toLowerCase() === setupEmail()) {
+      const setup = action === "session" && auth.reason === "not_initialized" && auth.user?.email_confirmed_at
+        ? await setupEmail()
+        : "";
+      if (setup && (auth.user?.email ?? "").toLowerCase() === setup) {
         return json({ admin: false, setup: true, mfa: auth.claims?.aal === "aal2" });
       }
       if (action === "session" && auth.reason === "mfa_required") return json({ error: "mfa_required" }, 403);
@@ -170,6 +177,10 @@ Deno.serve(async (req) => {
       case "tech": {
         // Informations techniques : etat de la configuration, sans aucune valeur secrete.
         const has = (k: string) => (Deno.env.get(k) ?? "").length > 0;
+        const inVault = async (k: string) => (await serverSecret(k).catch(() => "")).length > 0;
+        const [privOk, pubOk, emailOk] = await Promise.all([
+          inVault("LICENSE_ED25519_PRIVATE_KEY"), inVault("LICENSE_ED25519_PUBLIC_KEY"), inVault("ADMIN_EMAIL"),
+        ]);
         let keyId: string | null = null;
         try { keyId = await licenseKeyId(); } catch (_) { keyId = null; }
         const [att, lastLogin, admin] = await Promise.all([
@@ -182,10 +193,10 @@ Deno.serve(async (req) => {
           serverTime: new Date().toISOString(),
           licenseKeyId: keyId,
           secrets: {
-            licensePrivateKey: has("LICENSE_ED25519_PRIVATE_KEY"), licensePublicKey: has("LICENSE_ED25519_PUBLIC_KEY"),
+            licensePrivateKey: privOk, licensePublicKey: pubOk,
             stripe: has("STRIPE_SECRET_KEY"), stripeWebhook: has("STRIPE_WEBHOOK_SECRET"),
             stripeLifetimePrice: has("STRIPE_PRICE_LIFETIME"), google: has("GOOGLE_SERVICE_ACCOUNT"),
-            googleRtdn: has("GOOGLE_RTDN_TOKEN"), adminEmail: has("ADMIN_EMAIL"),
+            googleRtdn: has("GOOGLE_RTDN_TOKEN"), adminEmail: emailOk,
           },
           adminInitializedAt: admin.data?.initialized_at ?? null,
           adminRecoveredAt: admin.data?.recovered_at ?? null,
