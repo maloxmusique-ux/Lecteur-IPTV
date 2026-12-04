@@ -338,6 +338,10 @@ const Map<String, List<String>> kStrings = {
 
   // ------------------------------------------------------------ Réglages
   'settings.general': ['Général', 'General', 'General', 'Geral'],
+  'settings.appearance': ['Apparence', 'Appearance', 'Apariencia', 'Aparência'],
+  'settings.appLight': ['Clair', 'Light', 'Claro', 'Claro'],
+  'settings.appDark': ['Sombre', 'Dark', 'Oscuro', 'Escuro'],
+  'settings.appSystem': ['Comme le système', 'Same as system', 'Como el sistema', 'Igual ao sistema'],
   'settings.language': ['Langue de l\'application', 'App language', 'Idioma de la aplicación', 'Idioma do aplicativo'],
   'settings.langAuto': ['Automatique (langue de l\'appareil)', 'Automatic (device language)', 'Automático (idioma del dispositivo)', 'Automático (idioma do dispositivo)'],
   'settings.playback': ['Lecture', 'Playback', 'Reproducción', 'Reprodução'],

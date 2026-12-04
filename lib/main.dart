@@ -122,20 +122,15 @@ class CanalixApp extends StatelessWidget {
     final lang = context.select<Settings, String>((s) => s.effectiveLang);
     final legal = context.select<AppState, bool>((a) => a.legalAccepted);
     final chosen = context.select<AppState, bool>((a) => a.profileChosen);
-    final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF3D7BFF),
-      brightness: Brightness.dark,
-      surface: const Color(0xFF0E1116),
-    );
-    return MaterialApp(
-      navigatorKey: navigatorKey,
-      title: 'Canalix',
-      debugShowCheckedModeBanner: false,
-      locale: Locale(lang),
-      supportedLocales: [for (final l in kLanguages.keys) Locale(l)],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      themeMode: ThemeMode.dark,
-      darkTheme: ThemeData(
+    final appearance = context.select<Settings, String>((s) => s.appearance);
+    ThemeData theme(Brightness b) {
+      final dark = b == Brightness.dark;
+      final scheme = ColorScheme.fromSeed(
+        seedColor: const Color(0xFF3D7BFF),
+        brightness: b,
+        surface: dark ? const Color(0xFF0E1116) : const Color(0xFFF7F8FA),
+      );
+      return ThemeData(
         useMaterial3: true,
         colorScheme: scheme,
         scaffoldBackgroundColor: scheme.surface,
@@ -149,7 +144,23 @@ class CanalixApp extends StatelessWidget {
             TargetPlatform.macOS: FadeForwardsPageTransitionsBuilder(),
           },
         ),
-      ),
+      );
+    }
+
+    return MaterialApp(
+      navigatorKey: navigatorKey,
+      title: 'Canalix',
+      debugShowCheckedModeBanner: false,
+      locale: Locale(lang),
+      supportedLocales: [for (final l in kLanguages.keys) Locale(l)],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      themeMode: switch (appearance) {
+        'dark' => ThemeMode.dark,
+        'system' => ThemeMode.system,
+        _ => ThemeMode.light,
+      },
+      theme: theme(Brightness.light),
+      darkTheme: theme(Brightness.dark),
       // Navigation a la telecommande (Android TV) : la touche OK active.
       shortcuts: {
         ...WidgetsApp.defaultShortcuts,

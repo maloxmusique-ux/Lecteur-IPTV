@@ -127,6 +127,11 @@ class SettingsView extends StatelessWidget {
       ('auto', tr('settings.langAuto')),
       for (final e in kLanguages.entries) (e.key, e.value),
     ];
+    final appearanceOptions = <(String, String)>[
+      ('light', tr('settings.appLight')),
+      ('dark', tr('settings.appDark')),
+      ('system', tr('settings.appSystem')),
+    ];
     final bufferOptions = <(BufferMode, String)>[
       (BufferMode.fast, tr('settings.bufFast')),
       (BufferMode.balanced, tr('settings.bufBalanced')),
@@ -212,6 +217,16 @@ class SettingsView extends StatelessWidget {
 
           // ------------------------------------------------- Langue
           section(tr('settings.general')),
+          ListTile(
+            leading: const Icon(Icons.brightness_6_rounded),
+            title: Text(tr('settings.appearance')),
+            subtitle: Text(label(appearanceOptions, s.appearance)),
+            onTap: () async {
+              final v = await pick(
+                  tr('settings.appearance'), appearanceOptions, s.appearance);
+              if (v != null) s.update((x) => x.appearance = v);
+            },
+          ),
           ListTile(
             leading: const Icon(Icons.language_rounded),
             title: Text(tr('settings.language')),

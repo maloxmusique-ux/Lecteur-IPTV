@@ -36,6 +36,9 @@ class Settings extends ChangeNotifier {
   /// 'auto' (langue du systeme) ou un code de [kLanguages].
   String lang = 'auto';
 
+  /// Apparence : 'light' (par defaut), 'dark' ou 'system'.
+  String appearance = 'light';
+
   BufferMode bufferMode = BufferMode.balanced;
   bool hwdec = true;
   StreamQuality quality = StreamQuality.best;
@@ -119,6 +122,7 @@ class Settings extends ChangeNotifier {
 
   Map<String, dynamic> toJson() => {
         'lang': lang,
+        'appearance': appearance,
         'buffer': bufferMode.index,
         'hwdec': hwdec,
         'quality': quality.index,
@@ -143,6 +147,9 @@ class Settings extends ChangeNotifier {
   void _fromJson(Map<String, dynamic> j) {
     T v<T>(String k, T d) => j[k] is T ? j[k] as T : d;
     lang = v('lang', 'auto');
+    appearance = const ['light', 'dark', 'system'].contains(j['appearance'])
+        ? j['appearance'] as String
+        : 'light';
     bufferMode = BufferMode.values[
         v<int>('buffer', 1).clamp(0, BufferMode.values.length - 1)];
     hwdec = v('hwdec', true);
