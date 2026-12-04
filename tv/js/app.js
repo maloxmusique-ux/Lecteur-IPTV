@@ -629,10 +629,11 @@
   }
 
   // ----------------------------------------------------------- Forfaits
-  var PLANS = [['monthly', 299, 1], ['quarterly', 799, 3], ['semiannual', 1299, 6], ['yearly', 1999, 12], ['lifetime', 3999, 0]];
+  var PLANS = [['monthly', 299, 1], ['quarterly', 799, 3], ['semiannual', 1299, 6], ['yearly', 1999, 12], ['lifetime', 19900, 0]];
   var pollTimer = null;
 
-  function money(c) { return (c / 100).toFixed(2).replace('.', ',') + ' $'; }
+  // Dollars canadiens, ecrits clairement (199,00 $ CA ou CA$199.00).
+  function money(c) { var n = (c / 100).toFixed(2); return LANG === 'en' ? 'CA$' + n : n.replace('.', ',') + ' $ CA'; }
 
   function openPaywall() {
     Player.suspend();

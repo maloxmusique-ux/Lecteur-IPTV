@@ -1,3 +1,4 @@
+import '../l10n/i18n.dart' show currentLang;
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'dart:io';
 
@@ -77,13 +78,26 @@ class Brand {
   static const trialDays = 7;
 }
 
+/// Montant en dollars canadiens selon la langue de l'interface.
+String formatCad(int cents) {
+  final n = (cents / 100).toStringAsFixed(2);
+  return switch (currentLang) {
+    'en' => 'CA\$$n',
+    'es' => '${n.replaceAll('.', ',')} \$ CAD',
+    'pt' => 'CA\$ ${n.replaceAll('.', ',')}',
+    _ => '${n.replaceAll('.', ',')} \$ CA',
+  };
+}
+
 /// Forfaits proposes (prix en cents, dollars canadiens).
 enum Plan {
   monthly(1, 299),
   quarterly(3, 799),
   semiannual(6, 1299),
   yearly(12, 1999),
-  lifetime(0, 3999);
+  // 199,00 $ CA, paiement unique (V3.2). Les acces a vie deja vendus
+  // (39,99 $) restent a vie : le prix n'intervient pas dans la licence.
+  lifetime(0, 19900);
 
   /// Duree en mois (0 = a vie).
   final int months;
@@ -95,8 +109,8 @@ enum Plan {
 
   bool get recurring => months > 0;
 
-  String get price =>
-      '${(priceCents / 100).toStringAsFixed(2).replaceAll('.', ',')} \$';
+  /// Prix en dollars canadiens, ecrit clairement (199,00 \$ CA, CA\$199.00).
+  String get price => formatCad(priceCents);
 
   /// Prix ramene au mois, pour comparer.
   double get monthlyEquivalent =>

@@ -9,7 +9,7 @@
 //  - les codes cadeaux sont consommes en une seule operation SQL ;
 //  - les achats Apple / Google sont verifies par le serveur.
 import {
-  cors, db, json, must, PLAN_CENTS, PLANS, priceFor, sha256, stripe,
+  cors, db, json, must, PLANS, priceFor, priceProblem, sha256, stripe,
 } from "../_shared/common.ts";
 import { ipHash, LicenseKeyError, licenseKeyId, licensePublicKey, sha256hex, signLicense } from "../_shared/security.ts";
 import { appleTransaction, googlePurchase, type StoreState } from "../_shared/stores.ts";
@@ -38,16 +38,7 @@ async function checkStripePrice(plan: string, priceId: string): Promise<string |
   const key = `${plan}:${priceId}`;
   if (checkedPrices.has(key)) return checkedPrices.get(key)!;
   const pr = await stripe.prices.retrieve(priceId);
-  const recurring = PLANS[plan].months > 0;
-  let err: string | null = null;
-  if (pr.currency !== "cad") err = `${plan}: devise ${pr.currency} au lieu de cad`;
-  else if (pr.unit_amount !== PLAN_CENTS[plan]) err = `${plan}: ${pr.unit_amount} au lieu de ${PLAN_CENTS[plan]}`;
-  else if (recurring !== !!pr.recurring) err = `${plan}: type de prix incorrect`;
-  else if (recurring) {
-    const r = pr.recurring!;
-    const months = r.interval === "year" ? r.interval_count * 12 : r.interval === "month" ? r.interval_count : -1;
-    if (months !== PLANS[plan].months) err = `${plan}: periode ${r.interval_count} ${r.interval} au lieu de ${PLANS[plan].months} mois`;
-  }
+  const err = priceProblem(plan, pr);
   checkedPrices.set(key, err);
   return err;
 }

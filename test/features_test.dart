@@ -190,7 +190,9 @@ void main() {
 
   group('Abonnement', () {
     test('prix et economies des forfaits', () {
-      expect(Plan.monthly.price, '2,99 \$');
+      expect(Plan.monthly.price, '2,99 \$ CA');
+      expect(Plan.lifetime.price, '199,00 \$ CA');
+      expect(Plan.lifetime.priceCents, 19900);
       expect(Plan.yearly.monthlyEquivalent, closeTo(1.67, 0.01));
       expect(Plan.lifetime.recurring, isFalse);
       expect(Plan.byName('quarterly'), Plan.quarterly);

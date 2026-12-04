@@ -99,11 +99,29 @@ Deno.test("abonnement en retard : grace fixe de 3 jours, meme si Stripe relance"
   assertEquals(common.graceEnd("2026-11-30T00:00:00.000Z", start), "2026-12-03T00:00:00.000Z");
 });
 
-Deno.test("prix : identiques a ceux de l'app (2,99 7,99 12,99 19,99 39,99)", async () => {
+Deno.test("prix : identiques a ceux de l'app (2,99 7,99 12,99 19,99 199,00)", async () => {
   const common = await import("../functions/_shared/common.ts");
-  assertEquals(common.PLAN_CENTS, { monthly: 299, quarterly: 799, semiannual: 1299, yearly: 1999, lifetime: 3999 });
+  assertEquals(common.PLAN_CENTS, { monthly: 299, quarterly: 799, semiannual: 1299, yearly: 1999, lifetime: 19900 });
   const dart = await Deno.readTextFile(new URL("../../lib/config/brand.dart", import.meta.url));
   for (const [plan, cents] of Object.entries(common.PLAN_CENTS)) {
     assert(new RegExp(`${plan}\\(\\d+, ${cents}\\)`).test(dart), `${plan} ${cents} absent de brand.dart`);
   }
+  const tv = await Deno.readTextFile(new URL("../../tv/js/app.js", import.meta.url));
+  for (const [plan, cents] of Object.entries(common.PLAN_CENTS)) {
+    assert(tv.includes(`['${plan}', ${cents},`), `${plan} ${cents} absent de tv/js/app.js`);
+  }
+});
+
+Deno.test("prix Stripe : l'acces a vie doit etre facture 199,00 $ CAD, paiement unique", async () => {
+  const { priceProblem } = await import("../functions/_shared/common.ts");
+  assertEquals(priceProblem("lifetime", { currency: "cad", unit_amount: 19900, recurring: null }), null);
+  // Ancien prix encore configure : vente refusee (prix affiche != prix facture).
+  assert(priceProblem("lifetime", { currency: "cad", unit_amount: 3999, recurring: null })?.includes("3999"));
+  assert(priceProblem("lifetime", { currency: "usd", unit_amount: 19900, recurring: null })?.includes("devise"));
+  assert(priceProblem("lifetime", { currency: "cad", unit_amount: 19900, recurring: { interval: "month", interval_count: 1 } }));
+  assert(priceProblem("lifetime", { currency: "cad", unit_amount: 19900, recurring: null, active: false })?.includes("archive"));
+  // Les autres forfaits ne changent pas.
+  assertEquals(priceProblem("monthly", { currency: "cad", unit_amount: 299, recurring: { interval: "month", interval_count: 1 } }), null);
+  assertEquals(priceProblem("yearly", { currency: "cad", unit_amount: 1999, recurring: { interval: "year", interval_count: 1 } }), null);
+  assert(priceProblem("yearly", { currency: "cad", unit_amount: 1999, recurring: { interval: "month", interval_count: 1 } }));
 });
