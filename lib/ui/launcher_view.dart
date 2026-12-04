@@ -136,8 +136,15 @@ class LauncherView extends StatelessWidget {
     );
   }
 
-  Widget _body(BuildContext context, AppState app, ThemeData theme, int cols,
-      List<Channel> recent, List<_Tile> big, List<_Tile> small) {
+  Widget _body(
+    BuildContext context,
+    AppState app,
+    ThemeData theme,
+    int cols,
+    List<Channel> recent,
+    List<_Tile> big,
+    List<_Tile> small,
+  ) {
     return SafeArea(
       bottom: false,
       child: CustomScrollView(
@@ -165,7 +172,8 @@ class LauncherView extends StatelessWidget {
                     tooltip: tr('search.title'),
                     icon: const Icon(Icons.search_rounded),
                     onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const SearchScreen())),
+                      MaterialPageRoute(builder: (_) => const SearchScreen()),
+                    ),
                   ),
                   const SizedBox(width: 8),
                   if (app.loading)
@@ -264,7 +272,7 @@ class LauncherView extends StatelessWidget {
               crossAxisCount: cols == 2 ? 3 : 6,
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
-              childAspectRatio: cols == 2 ? 1.05 : 1.9,
+              childAspectRatio: cols == 2 ? 1.05 : 1.45,
               children: [
                 for (final t in small)
                   _SmallTile(tile: t, onTap: () => onOpen(t.target)),
@@ -364,32 +372,40 @@ class _SmallTile extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(8),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                tile.icon,
-                size: 28,
-                color: rec ? Colors.redAccent : theme.colorScheme.primary,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                tile.title,
-                maxLines: 2,
-                textAlign: TextAlign.center,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall,
-              ),
-              if (tile.sub.isNotEmpty)
-                Text(
-                  tile.sub,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: Colors.redAccent,
+          // Jamais de debordement, quelle que soit la taille de la tuile.
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 120),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    tile.icon,
+                    size: 28,
+                    color: rec ? Colors.redAccent : theme.colorScheme.primary,
                   ),
-                ),
-            ],
+                  const SizedBox(height: 8),
+                  Text(
+                    tile.title,
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  if (tile.sub.isNotEmpty)
+                    Text(
+                      tile.sub,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: Colors.redAccent,
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
