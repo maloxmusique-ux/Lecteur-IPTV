@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:provider/provider.dart';
+import 'package:screen_brightness/screen_brightness.dart';
 
 import '../l10n/i18n.dart';
 import '../models/models.dart';
@@ -52,6 +53,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   // Verrou d'ecran : plus aucun geste ne change la lecture.
   bool _locked = false;
+
+  // Glisser vertical (telephone, tablette) : gauche = luminosite, droite =
+  // volume, centre = chaine suivante ou precedente. Comme Netflix.
+  String? _dragSide; // 'bright', 'volume', 'channel'
+  double _dragValue = 0;
+  bool _brightChanged = false;
+  Timer? _levelTimer;
+  String? _levelKind;
   bool _lockHint = false;
   Timer? _lockTimer;
 
@@ -163,12 +172,59 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
   }
 
+  Future<void> _dragStart(DragStartDetails d) async {
+    final w = MediaQuery.sizeOf(context).width;
+    final x = d.localPosition.dx;
+    if (!_mobile) {
+      _dragSide = 'channel';
+      return;
+    }
+    if (x < w * 0.4) {
+      _dragSide = 'bright';
+      try {
+        _dragValue = await ScreenBrightness.instance.application;
+      } catch (_) {
+        _dragValue = 0.5;
+      }
+    } else if (x > w * 0.6) {
+      _dragSide = 'volume';
+      _dragValue = (engine.player.state.volume / 100).clamp(0.0, 1.0);
+    } else {
+      _dragSide = 'channel';
+    }
+  }
+
+  void _dragUpdate(DragUpdateDetails d) {
+    final side = _dragSide;
+    if (side == null || side == 'channel') return;
+    final h = MediaQuery.sizeOf(context).height;
+    // Toute la hauteur de l'ecran = de 0 a 100 %.
+    _dragValue = (_dragValue - d.delta.dy / (h * 0.8)).clamp(0.0, 1.0);
+    if (side == 'bright') {
+      _brightChanged = true;
+      ScreenBrightness.instance
+          .setApplicationScreenBrightness(_dragValue)
+          .catchError((_) {});
+    } else {
+      engine.player.setVolume(_dragValue * 100);
+    }
+    _levelTimer?.cancel();
+    setState(() => _levelKind = side);
+    _levelTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _levelKind = null);
+    });
+  }
+
   @override
   void dispose() {
     _hide?.cancel();
     _lockTimer?.cancel();
     _toastTimer?.cancel();
     _digitTimer?.cancel();
+    _levelTimer?.cancel();
+    if (_brightChanged) {
+      ScreenBrightness.instance.resetApplicationScreenBrightness().catchError((_) {});
+    }
     engine.removeListener(_onEngine);
     if (_mobile || _desktopFullscreen) defaultExitNativeFullscreen();
     if (widget.stopOnExit) engine.stop();
@@ -327,9 +383,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
             behavior: HitTestBehavior.opaque,
             onTap: _locked ? _showLockHint : _toggleOverlay,
             onDoubleTap: _locked ? null : _toggleDesktopFullscreen,
+            onVerticalDragStart: _locked ? null : _dragStart,
+            onVerticalDragUpdate: _locked ? null : _dragUpdate,
             onVerticalDragEnd: _locked
                 ? null
                 : (d) {
+                    final side = _dragSide;
+                    _dragSide = null;
+                    if (side != 'channel') return;
                     final v = d.primaryVelocity ?? 0;
                     if (v < -300) engine.next();
                     if (v > 300) engine.previous();
@@ -357,6 +418,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 ),
                 if (!tiny) const Center(child: _BufferingIndicator()),
+                if (_levelKind != null)
+                  Align(
+                    alignment: _levelKind == 'bright'
+                        ? const Alignment(-0.8, 0)
+                        : const Alignment(0.8, 0),
+                    child: _LevelBar(
+                      icon: _levelKind == 'bright'
+                          ? Icons.brightness_6_rounded
+                          : (_dragValue <= 0.001
+                              ? Icons.volume_off_rounded
+                              : Icons.volume_up_rounded),
+                      value: _dragValue,
+                    ),
+                  ),
                 if (_digits.isNotEmpty)
                   Positioned(
                     top: 40,
@@ -1313,6 +1388,56 @@ class _SeekBarState extends State<_SeekBar> {
           ],
         );
       },
+    );
+  }
+}
+
+/// Barre verticale affichee pendant le reglage de la luminosite ou du volume.
+class _LevelBar extends StatelessWidget {
+  final IconData icon;
+  final double value;
+  const _LevelBar({required this.icon, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: Container(
+        width: 52,
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(26),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: Colors.white, size: 22),
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 140,
+              width: 6,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: Stack(
+                  alignment: Alignment.bottomCenter,
+                  children: [
+                    Container(color: Colors.white24),
+                    FractionallySizedBox(
+                      heightFactor: value.clamp(0.0, 1.0),
+                      child: Container(color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '${(value * 100).round()}',
+              style: const TextStyle(color: Colors.white, fontSize: 12),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
