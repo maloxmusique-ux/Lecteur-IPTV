@@ -139,5 +139,6 @@ Deno.test("essai : iPhone et iPad = essai de l'App Store seulement, pas d'essai 
   const { serverTrial } = await import("../functions/_shared/common.ts");
   assertEquals(serverTrial("ios"), false);
   assertEquals(serverTrial("iOS"), false);
+  assertEquals(serverTrial("web"), false); // site web : acces par code seulement
   for (const p of ["android", "macos", "windows", "tizen", "webos", "linux", ""]) assertEquals(serverTrial(p), true, p);
 });

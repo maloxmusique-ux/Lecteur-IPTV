@@ -48,7 +48,7 @@ export function priceProblem(
 /** iPhone et iPad : l'essai de 7 jours est l'offre de lancement de l'App
  *  Store (sur les abonnements), pas un essai du serveur (sinon 14 jours). */
 export function serverTrial(platform: string): boolean {
-  return !/^ios\b/i.test(String(platform ?? "").trim());
+  return !/^(ios|web)\b/i.test(String(platform ?? "").trim());
 }
 
 /** Un remboursement ou une contestation retire-t-il l'acces actuel ?

@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Canalix sur le web</title>
+<meta name="description" content="Canalix sur le web : regarde tes propres listes de lecture dans ton navigateur. Accès avec un code.">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#F6F7FB">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="css/web.css">
+</head>
+<body>
+
+<!-- Code d'acces -->
+<section id="gate" class="screen center hidden">
+  <div class="card narrow">
+    <img src="icon.png" class="logo-xl" alt="">
+    <h1>Canalix sur le web</h1>
+    <p class="lead">Regarde tes propres listes de lecture directement dans ton navigateur. Entre ton code d'accès pour commencer.</p>
+    <form id="gate-form" class="stack" autocomplete="off">
+      <label for="gate-code" class="label">Code d'accès</label>
+      <input id="gate-code" class="input code" inputmode="text" autocapitalize="characters" spellcheck="false" placeholder="CANALIX-XXXX-XXXX" maxlength="40">
+      <button class="btn primary" id="gate-btn" type="submit">Débloquer</button>
+      <p id="gate-error" class="error" role="alert"></p>
+    </form>
+    <p class="fine">Canalix est un lecteur. Il ne fournit aucune chaîne ni aucun contenu : tu ajoutes une liste à laquelle tu as droit.</p>
+  </div>
+</section>
+
+<!-- Ajout d'une source -->
+<section id="setup" class="screen center hidden">
+  <div class="card">
+    <div class="card-head">
+      <img src="icon.png" class="logo" alt="">
+      <h1>Ajoute ta liste</h1>
+    </div>
+    <p class="muted">Ta liste reste dans ce navigateur. Elle n'est jamais envoyée sur nos serveurs.</p>
+    <div class="seg" id="setup-seg" role="tablist">
+      <button class="seg-btn active" data-kind="m3u" type="button" role="tab">Lien de liste (M3U)</button>
+      <button class="seg-btn" data-kind="xtream" type="button" role="tab">Compte du fournisseur</button>
+    </div>
+    <form id="setup-form" class="stack" autocomplete="off">
+      <div id="f-m3u" class="stack">
+        <label class="label" for="m-url">Adresse de la liste</label>
+        <input class="input" id="m-url" type="url" placeholder="https://exemple.com/liste.m3u" spellcheck="false">
+      </div>
+      <div id="f-xtream" class="stack hidden">
+        <label class="label" for="x-server">Serveur</label>
+        <input class="input" id="x-server" placeholder="https://exemple.com:8080" spellcheck="false">
+        <label class="label" for="x-user">Nom d'utilisateur</label>
+        <input class="input" id="x-user" autocapitalize="off" spellcheck="false">
+        <label class="label" for="x-pass">Mot de passe</label>
+        <input class="input" id="x-pass" type="password">
+      </div>
+      <p id="setup-error" class="error" role="alert"></p>
+      <div class="row">
+        <button class="btn primary" id="setup-save" type="submit">Charger la liste</button>
+        <button class="btn" id="setup-demo" type="button">Essayer avec la démonstration</button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<!-- Lecteur -->
+<section id="main" class="screen hidden">
+  <header class="topbar">
+    <div class="brand"><img src="icon.png" class="logo" alt=""><span>Canalix</span></div>
+    <div class="seg small" id="kind-seg">
+      <button class="seg-btn active" data-kind="live" type="button">Direct</button>
+      <button class="seg-btn" data-kind="movie" type="button">Films</button>
+    </div>
+    <div class="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" type="search" placeholder="Rechercher" autocomplete="off">
+    </div>
+    <button class="icon-btn" id="menu-btn" type="button" aria-label="Réglages">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>
+    </button>
+  </header>
+
+  <div class="layout">
+    <aside class="groups" id="groups"></aside>
+    <div class="content">
+      <div class="player-wrap" id="player-wrap">
+        <div class="player" id="player">
+          <video id="video" playsinline controls></video>
+          <div class="player-msg" id="player-msg">Choisis une chaîne pour commencer.</div>
+        </div>
+        <div class="now" id="now">
+          <div class="now-title" id="now-title"></div>
+          <div class="now-epg muted" id="now-epg"></div>
+        </div>
+      </div>
+      <select class="input groups-select" id="groups-select" aria-label="Catégorie"></select>
+      <div class="count muted" id="count"></div>
+      <div class="list" id="list"></div>
+    </div>
+  </div>
+</section>
+
+<!-- Menu -->
+<div class="sheet-backdrop hidden" id="menu">
+  <div class="sheet">
+    <h2>Réglages</h2>
+    <div class="sheet-info" id="menu-info"></div>
+    <button class="sheet-item" id="m-source" type="button">Changer de liste</button>
+    <button class="sheet-item" id="m-refresh" type="button">Recharger la liste</button>
+    <button class="sheet-item danger" id="m-forget" type="button">Oublier cet appareil</button>
+    <button class="btn wide" id="m-close" type="button">Fermer</button>
+  </div>
+</div>
+
+<div class="toast hidden" id="toast"></div>
+<div class="loading hidden" id="loading"><div class="spinner"></div><div id="loading-text">Chargement…</div></div>
+
+<script src="js/config.js"></script>
+<script src="lib/hls.min.js"></script>
+<script src="lib/nacl.min.js"></script>
+<script src="js/store.js"></script>
+<script src="js/api.js"></script>
+<script src="js/license.js"></script>
+<script src="js/web.js"></script>
+</body>
+</html>
