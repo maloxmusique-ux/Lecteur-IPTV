@@ -69,7 +69,7 @@ class Brand {
   static bool get storeBilling => store == 'apple' || store == 'google';
 
   /// Pages publiques (exigees par les boutiques).
-  static const pages = 'https://maloxmusique-ux.github.io/Lecteur-IPTV';
+  static const pages = 'https://maloxmusique-ux.github.io/Canalix';
   static const privacyUrl = '$pages/confidentialite.html';
   static const termsUrl = '$pages/conditions.html';
   static const supportUrl = '$pages/aide.html';

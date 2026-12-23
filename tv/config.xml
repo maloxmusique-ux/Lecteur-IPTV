@@ -5,7 +5,7 @@
   <tizen:application id="CnlxPlayer.Canalix" package="CnlxPlayer" required_version="4.0"/>
   <name>Canalix</name>
   <description>Lecteur vidéo pour tes propres listes de lecture (M3U, HLS, Xtream Codes).</description>
-  <author href="https://maloxmusique-ux.github.io/Lecteur-IPTV/" email="support@canalixtv.com">Canalix</author>
+  <author href="https://maloxmusique-ux.github.io/Canalix/" email="support@canalixtv.com">Canalix</author>
   <icon src="icon.png"/>
   <content src="index.html"/>
   <feature name="http://tizen.org/feature/screen.size.normal.1080.1920"/>
